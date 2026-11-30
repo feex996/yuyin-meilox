@@ -116,9 +116,14 @@ private fun MeshBackground(
     val currentSubdivision by rememberUpdatedState(subdivision)
     val renderer = remember { MeshGradientRenderer() }
     val meshLayer = rememberGraphicsLayer()
+    // 余音：低内存/省电模式下流体背景降级（30fps→20fps、不跟随节拍、渲染分辨率封顶 0.5），
+    // 把 CPU/GPU 留给解码、歌词和手势，避免「播放页一卡就以为是音乐卡」。
+    val meshContext = LocalContext.current
+    val lowPerformance = remember(meshContext) { isLowPerformanceDevice(meshContext) }
+    val effectiveRenderScale = if (lowPerformance) minOf(renderScale, 0.5f) else renderScale
     val frameVersion = remember { mutableIntStateOf(0) }
     val shouldAnimate = !meshPlaying || isPlaying
-    val audioReactive = backgroundActive && expanded && isPlaying && !staticMode && sensitivity > 0f
+    val audioReactive = !lowPerformance && backgroundActive && expanded && isPlaying && !staticMode && sensitivity > 0f
 
     // Each renderer owns its gray album's mutable shader. Prepare it once, off main,
     // so loading and failed artwork use the same mesh pipeline as real covers.
@@ -190,7 +195,11 @@ private fun MeshBackground(
         renderer.resetFrameClock()
         if (!backgroundActive) return@LifecycleStartedEffect
         runMeshFrames(
-            intervalNanos = if (audioReactive) 16_666_667L else 33_333_333L,
+            intervalNanos = when {
+                audioReactive -> 16_666_667L
+                lowPerformance -> 50_000_000L
+                else -> 33_333_333L
+            },
             needsAnimation = { renderer.needsAnimation || (autoMixAlbum != null && isPlaying) },
         ) { now ->
             val animatedMesh = renderer.needsAnimation
@@ -223,7 +232,7 @@ private fun MeshBackground(
                 .drawBehind {
                     frameVersion.intValue
                     if (renderer.hasAlbum) {
-                        renderer.draw(this, meshLayer, renderScale)
+                        renderer.draw(this, meshLayer, effectiveRenderScale)
                     } else {
                         // Match the neutral cover after the texture processor's 0.75 brightness
                         // while its first shader is prepared, without exposing the page below.
@@ -235,6 +244,14 @@ private fun MeshBackground(
 }
 
 private class LoadedMeshAlbum(val album: MeshAlbum?)
+
+/** 系统标记的低内存设备、总内存 < 5 GB（标称 4GB 及以下），或开着省电模式。 */
+private fun isLowPerformanceDevice(context: android.content.Context): Boolean = runCatching {
+    val activityManager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+    val memory = android.app.ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
+    val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+    activityManager.isLowRamDevice || memory.totalMem in 1 until 5L * 1024 * 1024 * 1024 || powerManager.isPowerSaveMode
+}.getOrDefault(false)
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable

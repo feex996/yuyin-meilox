@@ -45,6 +45,13 @@ object CacheManager {
     // Foreground decks and background readers reuse connections and TLS sessions.
     private val mediaHttpClient by lazy {
         OkHttpClient.Builder()
+            // 余音：显式超时 + 允许 http↔https 跨协议重定向（OkHttp 默认允许，这里写明，避免以后换成
+            // DefaultHttpDataSource 时 CDN 的 302 到 https 被拒导致「播放不了」）。
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true).followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .connectionPool(okhttp3.ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES))
             .addInterceptor { chain ->
                 val request = chain.request()
                 chain.proceed(if (request.header("User-Agent") == null) {

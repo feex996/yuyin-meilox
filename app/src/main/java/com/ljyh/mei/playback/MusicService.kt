@@ -1810,8 +1810,9 @@ class MusicService : MediaLibraryService(),
 
     /**
      * 余音：流媒体缓冲参数。默认 Media3 只缓冲 50 秒、恢复播放只要 2 秒数据，跨境/VPN 网络抖动时会频繁「播一下停一下」。
-     * 音频码率很低（320k ≈ 40 KB/s），多缓冲几分钟只占几 MB：至少保持 90 秒、最多 4 分钟；
-     * 卡顿后攒够 5 秒再继续，避免反复断续。两个播放器（交叉淡入用）各用一个实例。
+     * 至少保持 60 秒、最多 150 秒；起播只等 2 秒数据，卡顿后攒 3.5 秒再继续。
+     * 上一版 90 秒~4 分钟 + 32 MB：两个播放器（交叉淡入用）各一份，无损时内存里常驻几十 MB 解码前数据，
+     * 低内存机器 GC 频繁反而掉帧/断续；而且下载的字节本来就写进磁盘 SimpleCache，内存里不需要囤那么多。
      */
     private fun createStreamingLoadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
         .setBufferDurationsMsForStreaming(
@@ -2256,11 +2257,11 @@ class MusicService : MediaLibraryService(),
         private const val MAX_TEMPORARY_RECOVERY_ATTEMPTS = 2
         private const val TEMPORARY_RECOVERY_DELAY_MS = 1_000L
         private const val STUCK_BUFFERING_TIMEOUT_MS = 20_000
-        private const val STREAM_MIN_BUFFER_MS = 90_000
-        private const val STREAM_MAX_BUFFER_MS = 240_000
-        private const val STREAM_BUFFER_FOR_PLAYBACK_MS = 1_500
-        private const val STREAM_BUFFER_AFTER_REBUFFER_MS = 5_000
-        private const val STREAM_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
+        private const val STREAM_MIN_BUFFER_MS = 60_000
+        private const val STREAM_MAX_BUFFER_MS = 150_000
+        private const val STREAM_BUFFER_FOR_PLAYBACK_MS = 2_000
+        private const val STREAM_BUFFER_AFTER_REBUFFER_MS = 3_500
+        private const val STREAM_TARGET_BUFFER_BYTES = 16 * 1024 * 1024
         private const val NEXT_TRACK_PREFETCH_DELAY_MS = 4_000L
         private const val PLAYBACK_SNAPSHOT_INTERVAL_MS = 5_000L
         private const val FAILURE_PROGRESS_SAMPLE_MS = 500L

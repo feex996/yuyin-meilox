@@ -84,7 +84,9 @@ class ScriptNetworkPolicy(
             base = base,
             artwork = base.newBuilder().dispatcher(artworkDispatcher).build(),
             // Progressive audio has no whole-transfer deadline; read/connect stalls remain bounded.
-            audio = base.newBuilder().dispatcher(audioDispatcher).callTimeout(0, TimeUnit.MILLISECONDS).build(),
+            // 余音：跨境/VPN 网络偶发十来秒的停顿，读超时 10s→20s 免得一抖就断流重连；音频是幂等 GET，允许连接失败自动重试。
+            audio = base.newBuilder().dispatcher(audioDispatcher).callTimeout(0, TimeUnit.MILLISECONDS)
+                .readTimeout(20, TimeUnit.SECONDS).retryOnConnectionFailure(true).build(),
             sdk = base.newBuilder().addInterceptor { chain ->
                 val request = chain.request().tag(SdkCall::class.java) ?: denied()
                 sdkGuard {

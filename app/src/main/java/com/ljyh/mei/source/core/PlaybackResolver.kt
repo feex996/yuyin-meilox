@@ -2,6 +2,15 @@ package com.ljyh.mei.source.core
 
 import com.ljyh.mei.source.api.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,8 +49,15 @@ class PlaybackResolutionException(
 class PlaybackResolver(
     private val registry: ProviderRegistry,
     private val settingsProvider: suspend () -> SourceSettings,
-    private val attemptTimeoutMs: Long = 12_000,
+    private val attemptTimeoutMs: Long = 8_000,
+    private val hedgeDelayMs: Long = 2_500,
 ) {
+    private companion object {
+        /** 插件内部自带多段回退链的源，单源超时放宽。 */
+        val LONG_CHAIN_PROVIDERS = setOf("xyz.gdstudio.music")
+        const val LONG_CHAIN_TIMEOUT_MS = 12_000L
+    }
+
     @Inject constructor(registry: ProviderRegistry, preferences: SourcePreferences) : this(registry, { preferences.snapshot() })
 
     private val matcher = TrackMatcher()
@@ -104,8 +120,24 @@ class PlaybackResolver(
         }
     }
 
+    /** 余音：单个音源一次尝试的结果（并行竞速用）。 */
+    private sealed class AttemptOutcome {
+        class Success(val resolution: PlaybackResolution) : AttemptOutcome()
+        class Failure(val failure: SourceException, val originalUnavailable: Boolean) : AttemptOutcome()
+        class Abort(val error: Throwable) : AttemptOutcome()
+        /** 错峰计时到点：第 [launchedAt] 个源发出后还没结果。 */
+        class Hedge(val launchedAt: Int) : AttemptOutcome()
+    }
+
+    /**
+     * 余音：单源超时。原来每个源 12 秒、串行排队，原始源（网易云）+ GD + QQ + 替代版本最坏要等 40~60 秒才报错。
+     * 现在普通源 8 秒；GD 插件内部本身还有「GD→网易直链→跨平台匹配」多段请求，给 12 秒。
+     */
+    private fun timeoutFor(provider: MusicProvider): Long =
+        if (provider.id in LONG_CHAIN_PROVIDERS) maxOf(attemptTimeoutMs, LONG_CHAIN_TIMEOUT_MS) else attemptTimeoutMs
+
     private suspend fun perform(track: Track, quality: String, settings: SourceSettings, excluded: Set<String>, originalResolver: (suspend () -> AudioResource)?, version: Long): PlaybackResolution {
-        val attempts = mutableListOf<ResolutionAttempt>()
+        val attempts = java.util.Collections.synchronizedList(mutableListOf<ResolutionAttempt>())
         var lastFailure: SourceException? = null
         val original = registry.provider(track.ref.providerId)
         val mayFallback = settings.autoFallbackEnabled && TrackRefCodec.encode(track.ref) !in settings.disabledTrackFallbacks
@@ -120,12 +152,12 @@ class PlaybackResolver(
         }
         var originalUnavailable = false
         if (original == null) attempts += ResolutionAttempt(ProviderInstanceId(track.ref.providerId), track.ref, SourceErrorCode.MISSING_PROVIDER)
-        for ((provider, alternate) in originalProviders.map { it to false } + alternateProviders.map { it to true }) {
-            if (alternate && !originalUnavailable) continue
+
+        suspend fun attempt(provider: MusicProvider, alternate: Boolean): AttemptOutcome {
             ensureCurrent(version)
             var candidate: Track? = null
-            try {
-                return withTimeout(attemptTimeoutMs) {
+            return try {
+                withTimeout(timeoutFor(provider)) {
                     val manualKey = TrackRefCodec.encode(track.ref) + "|" + provider.id
                     val needsMetadata = track.title.isBlank() || track.durationMs <= 0 || track.artists.isEmpty()
                     val matchOrigin = if (needsMetadata && (alternate || provider !== original && manualKey !in settings.manualMatches)) {
@@ -142,38 +174,97 @@ class PlaybackResolver(
                     else (provider as? PlaybackCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)).resolve(target.ref, quality)
                     validateResource(provider, resource)
                     if (audioResourceIdentity(provider.instanceId, target.ref, resource) in excluded) throw SourceException(SourceErrorCode.UNAVAILABLE)
+                    ensureCurrent(version)
                     attempts += ResolutionAttempt(provider.instanceId, target.ref)
                     // An opted-in alternate recording must not become an offline hit for the
                     // original recording after the setting is turned off.
                     val resolvedResource = if (alternate) resource.copy(cachePolicy = CachePolicy.NO_STORE) else resource
-                    PlaybackResolution(track.ref, target.ref, provider.id, provider.instanceId, resolvedResource,
-                        attempts.toList(), alternateVersion = alternate)
+                    AttemptOutcome.Success(PlaybackResolution(track.ref, target.ref, provider.id, provider.instanceId, resolvedResource,
+                        synchronized(attempts) { attempts.toList() }, alternateVersion = alternate))
                 }
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 ensureCurrent(version)
                 val failure = SourceException(SourceErrorCode.TIMEOUT)
-                lastFailure = failure
                 attempts += ResolutionAttempt(provider.instanceId, candidate?.ref, SourceErrorCode.TIMEOUT)
                 logResolutionFailure(provider, candidate?.ref ?: track.ref, quality, failure)
+                AttemptOutcome.Failure(failure, originalUnavailable = false)
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 ensureCurrent(version)
                 val failure = error as? SourceException ?: SourceException(SourceErrorCode.NETWORK)
-                if (!alternate && provider === original &&
-                    (failure.code == SourceErrorCode.UNAVAILABLE || failure.code == SourceErrorCode.NOT_FOUND)) {
-                    originalUnavailable = true
-                }
-                lastFailure = failure
                 attempts += ResolutionAttempt(provider.instanceId, candidate?.ref, failure.code)
                 logResolutionFailure(provider, candidate?.ref ?: track.ref, quality, failure)
-                if (failure is SourceRuntimeUnavailableException) {
-                    throw PlaybackResolutionException(attempts.toList(), failure)
-                }
+                if (failure is SourceRuntimeUnavailableException) AttemptOutcome.Abort(failure)
+                else AttemptOutcome.Failure(failure, originalUnavailable = !alternate && provider === original &&
+                    (failure.code == SourceErrorCode.UNAVAILABLE || failure.code == SourceErrorCode.NOT_FOUND))
             }
         }
-        throw PlaybackResolutionException(attempts, lastFailure)
+
+        /**
+         * 余音：错峰并行竞速。按回退顺序先请求第一个源；它 [hedgeDelayMs] 内没出结果（跨境网络慢、源卡住）
+         * 就同时请求下一个，失败则立刻请求下一个；谁先拿到可播直链就用谁，其余取消。
+         * 顺序不变（原始源/默认源永远第一个发出），网络正常时和原来一样只请求原始源。
+         */
+        suspend fun race(entries: List<Pair<MusicProvider, Boolean>>): PlaybackResolution? {
+            if (entries.isEmpty()) return null
+            val parentContext = currentCoroutineContext()
+            val raceJob = SupervisorJob()
+            val raceScope = CoroutineScope(parentContext.minusKey(Job).minusKey(ContinuationInterceptor) + Dispatchers.IO + raceJob)
+            val outcomes = Channel<AttemptOutcome>(Channel.UNLIMITED)
+            var launched = 0
+            var finished = 0
+            fun launchNext() {
+                val (provider, alternate) = entries[launched++]
+                val launchedAt = launched
+                raceScope.launch {
+                    val outcome = try { attempt(provider, alternate) }
+                    catch (cancelled: CancellationException) {
+                        if (!isActive) return@launch
+                        AttemptOutcome.Abort(cancelled)
+                    } catch (error: Throwable) { AttemptOutcome.Abort(error) }
+                    outcomes.trySend(outcome)
+                }
+                if (launched < entries.size) raceScope.launch {
+                    delay(hedgeDelayMs)
+                    outcomes.trySend(AttemptOutcome.Hedge(launchedAt))
+                }
+            }
+            try {
+                launchNext()
+                while (finished < launched) {
+                    val outcome = outcomes.receive()
+                    if (outcome is AttemptOutcome.Hedge) {
+                        if (outcome.launchedAt == launched && launched < entries.size) launchNext()
+                        continue
+                    }
+                    finished++
+                    when (outcome) {
+                        is AttemptOutcome.Success -> return outcome.resolution
+                        is AttemptOutcome.Abort -> {
+                            val error = outcome.error
+                            if (error is SourceRuntimeUnavailableException) throw PlaybackResolutionException(synchronized(attempts) { attempts.toList() }, error)
+                            throw error
+                        }
+                        is AttemptOutcome.Failure -> {
+                            lastFailure = outcome.failure
+                            if (outcome.originalUnavailable) originalUnavailable = true
+                            if (finished == launched && launched < entries.size) launchNext()
+                        }
+                        is AttemptOutcome.Hedge -> Unit
+                    }
+                }
+                return null
+            } finally {
+                raceJob.cancel()
+                outcomes.close()
+            }
+        }
+
+        race(originalProviders.map { it to false })?.let { return it }
+        if (originalUnavailable) race(alternateProviders.map { it to true })?.let { return it }
+        throw PlaybackResolutionException(synchronized(attempts) { attempts.toList() }, lastFailure)
     }
 
     private suspend fun matchAlternate(origin: Track, catalog: CatalogCapability, providerId: String): Track? {

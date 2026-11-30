@@ -303,7 +303,10 @@ class MediaUriProvider @Inject constructor(
         // 余音：GD / QQ 插件自己决定实际码率（拿不到就在插件内回退），对它们逐级降音质重试只会把同一条
         // 失败链路（GD 还有 5 分钟 50 次限频）再跑一遍，让「放不了」的歌多卡十几秒才轮到其他音源。
         val fallbacks = playbackQualityFallbacks(requestedQuality, allowDolby = forDownload || allowDolby)
-            .let { if (ref.providerId in SINGLE_ATTEMPT_PROVIDERS) it.take(1) else it }
+            .let {
+                if (ref.providerId in SINGLE_ATTEMPT_PROVIDERS ||
+                    !forDownload && ref.providerId in SINGLE_ATTEMPT_PLAYBACK_PROVIDERS) it.take(1) else it
+            }
         val cacheRequestedKey = fallbacks.firstOrNull() ?: requestedQuality
         for (attemptedQuality in fallbacks) {
             val cacheKey = "$mediaId:$attemptedQuality"
@@ -626,6 +629,12 @@ class MediaUriProvider @Inject constructor(
         const val RESOLUTION_EXPIRY_MARGIN_MS = 30 * 1_000L
         /** GD音乐台、QQ 音乐插件：一次解析内部已处理音质与回退，不做逐级降音质重试。 */
         val SINGLE_ATTEMPT_PROVIDERS = setOf("xyz.gdstudio.music", "qqmusic")
+        /**
+         * 余音：网易云插件的 playback.resolve 自己会从请求音质一路降到 standard（每段最多 4 次请求再续段），
+         * 宿主再逐级降音质等于把同一串请求重复 2~4 遍：VIP/试听歌每次都要白跑十几次请求、等到超时才轮到 GD。
+         * 播放时只请求一次；下载仍按原逻辑逐级尝试。
+         */
+        val SINGLE_ATTEMPT_PLAYBACK_PROVIDERS = setOf("netease")
         const val AVAILABLE_QUALITY_CACHE_TTL_MS = 60 * 1_000L
         const val QUALITY_PROBE_CONCURRENCY = 3
     }
