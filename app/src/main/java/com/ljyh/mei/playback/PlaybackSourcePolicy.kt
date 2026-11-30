@@ -220,12 +220,18 @@ internal fun isTemporaryPlaybackFailure(errorCode: Int, cause: Throwable?): Bool
     if (errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
         errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
     ) return true
-    return generateSequence(cause) { it.cause }.take(16).any {
+    // 余音：换源解析失败（PlaybackResolutionException）只有在「所有音源都是网络错误/超时」时才算临时故障。
+    // 原来只要有一个源超时（例如 QQ 未登录 → 网易云没这首 → GD 多段请求超时）就整轮重试 2 次，
+    // 一首放不了的歌要转圈 40 秒以上才跳过，用户看到的就是「超时」。
+    val chain = generateSequence(cause) { it.cause }.take(16).toList()
+    if (chain.any { it is SourceRuntimeUnavailableException }) return true
+    chain.filterIsInstance<PlaybackResolutionException>().firstOrNull()?.let { resolution ->
+        val transient = setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)
+        return resolution.attempts.isNotEmpty() && resolution.attempts.all { it.error in transient }
+    }
+    return chain.any {
         it is SourceRuntimeUnavailableException ||
-            it is SourceException && it.code in setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT) ||
-            it is PlaybackResolutionException && it.attempts.any { attempt ->
-                attempt.error == SourceErrorCode.NETWORK || attempt.error == SourceErrorCode.TIMEOUT
-            }
+            it is SourceException && it.code in setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)
     }
 }
 

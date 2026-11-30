@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.net.URI
@@ -53,9 +54,17 @@ class PlaybackResolver(
     private val hedgeDelayMs: Long = 2_500,
 ) {
     private companion object {
-        /** 插件内部自带多段回退链的源，单源超时放宽。 */
-        val LONG_CHAIN_PROVIDERS = setOf("xyz.gdstudio.music")
+        /**
+         * 插件内部自带多段回退链的源，单源超时放宽。
+         * QQ 音乐 0.3.5 未登录时在插件内走「歌曲详情 → JOOX 搜索 → 直链」三段请求（跨境每段 0.3~3 秒），同样放宽。
+         */
+        val LONG_CHAIN_PROVIDERS = setOf("xyz.gdstudio.music", "qqmusic")
         const val LONG_CHAIN_TIMEOUT_MS = 12_000L
+        /**
+         * 余音：一次解析（原始源 + 全部回退源 + 替代版本）的总预算。单源超时 8~12 秒、错峰 2.5 秒，
+         * 正常最坏约 17 秒；再长就直接报「暂无可用音源」让播放器跳下一首，不再无限转圈。
+         */
+        const val TOTAL_BUDGET_MS = 20_000L
     }
 
     @Inject constructor(registry: ProviderRegistry, preferences: SourcePreferences) : this(registry, { preferences.snapshot() })
@@ -262,8 +271,14 @@ class PlaybackResolver(
             }
         }
 
-        race(originalProviders.map { it to false })?.let { return it }
-        if (originalUnavailable) race(alternateProviders.map { it to true })?.let { return it }
+        val deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS
+        suspend fun budgeted(entries: List<Pair<MusicProvider, Boolean>>): PlaybackResolution? {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) return null
+            return withTimeoutOrNull(left) { race(entries) }.also { if (it == null && System.currentTimeMillis() >= deadline && lastFailure == null) lastFailure = SourceException(SourceErrorCode.TIMEOUT) }
+        }
+        budgeted(originalProviders.map { it to false })?.let { return it }
+        if (originalUnavailable) budgeted(alternateProviders.map { it to true })?.let { return it }
         throw PlaybackResolutionException(synchronized(attempts) { attempts.toList() }, lastFailure)
     }
 

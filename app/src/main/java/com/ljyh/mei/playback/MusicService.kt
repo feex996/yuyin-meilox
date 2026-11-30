@@ -2078,11 +2078,19 @@ class MusicService : MediaLibraryService(),
 
         if (isSourceError) {
             val mediaId = player.currentMediaItem?.mediaId
-            if (mediaId != null) {
+            // 余音：换源解析已经把原始源和所有回退源都试过（PlaybackResolutionException）→ 再整轮重试只会多转圈十几秒，直接跳下一首。
+            val noSource = generateSequence(error.cause) { it.cause }.take(16)
+                .any { it is com.ljyh.mei.source.core.PlaybackResolutionException }
+            if (mediaId != null && !noSource) {
                 if (scheduleSourceRecovery(preserveCache = true)) return
                 if (mediaUriProvider.rejectCurrentSource(mediaId) && scheduleSourceRecovery(qualityFallback = true)) return
             }
-            skipFailedTrack("当前歌曲暂无可用音源")
+            val fromQq = mediaId?.let { runCatching { com.ljyh.mei.source.api.TrackRefCodec.decode(it)?.providerId }.getOrNull() } == "qqmusic"
+            skipFailedTrack(when {
+                noSource && fromQq -> "这首 QQ 音乐歌曲需要登录，其他音源也没找到"
+                noSource -> "各音源都没找到这首歌"
+                else -> "当前歌曲暂无可用音源"
+            })
         } else {
             Toast.makeText(context, "播放出错: ${error.errorCodeName}", Toast.LENGTH_SHORT).show()
         }
