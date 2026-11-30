@@ -1087,4 +1087,8 @@
     <string name="recommend_open_menu">開啟導覽選單</string>
     <string name="recommend_search">搜尋</string>
     <string name="recommend_shuffle">換一批</string>
+    <string name="yuyin_appearance_recommend_cover_tint">推薦頁封面取色背景</string>
+    <string name="yuyin_appearance_recommend_cover_tint_description">以目前歌曲封面的主色產生柔和漸層背景（靜態取色，不逐格渲染）。關閉後恢復模糊封面背景。</string>
+    <string name="yuyin_appearance_mini_player_cover_tint">迷你播放列封面取色</string>
+    <string name="yuyin_appearance_mini_player_cover_tint_description">在迷你播放列左側加上一層目前封面顏色的淡淡光暈。</string>
 </resources>

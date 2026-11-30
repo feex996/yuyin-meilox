@@ -75,6 +75,8 @@ import com.ljyh.mei.constants.ProgressBarStyle
 import com.ljyh.mei.constants.ProgressBarStyleKey
 import com.ljyh.mei.constants.TabletAnimationStyle
 import com.ljyh.mei.constants.TabletAnimationStyleKey
+import com.ljyh.mei.constants.YuyinMiniPlayerCoverTintKey
+import com.ljyh.mei.constants.YuyinRecommendCoverTintKey
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import com.ljyh.mei.ui.component.MeiloXSwitch
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -142,6 +144,8 @@ fun AppearanceSettings(
     }
     val (playerStyle, setPlayerStyle) = rememberEnumPreference(PlayerStyleKey, PlayerStyle.AppleMusic)
     val (keepScreenOn, setKeepScreenOn) = rememberPreference(PlayerKeepScreenOnKey, false)
+    val (recommendCoverTint, setRecommendCoverTint) = rememberPreference(YuyinRecommendCoverTintKey, true)
+    val (miniPlayerCoverTint, setMiniPlayerCoverTint) = rememberPreference(YuyinMiniPlayerCoverTintKey, true)
     val (originalCover, setOriginalCover) = rememberPreference(OriginalCoverKey, false)
     val (coverStyle, setCoverStyle) = rememberEnumPreference(CoverStyleKey, CoverStyle.Square)
     val (progressStyle, setProgressStyle) = rememberEnumPreference(ProgressBarStyleKey, ProgressBarStyle.LINEAR)
@@ -296,6 +300,20 @@ fun AppearanceSettings(
                     setKeepScreenOn,
                 )
                 AppearanceToggle(R.string.appearance_original_cover, R.string.appearance_original_cover_description, "photo", originalCover, setOriginalCover)
+                AppearanceToggle(
+                    R.string.yuyin_appearance_recommend_cover_tint,
+                    R.string.yuyin_appearance_recommend_cover_tint_description,
+                    "paintpalette",
+                    recommendCoverTint,
+                    setRecommendCoverTint,
+                )
+                AppearanceToggle(
+                    R.string.yuyin_appearance_mini_player_cover_tint,
+                    R.string.yuyin_appearance_mini_player_cover_tint_description,
+                    "paintpalette.fill",
+                    miniPlayerCoverTint,
+                    setMiniPlayerCoverTint,
+                )
                 AppearanceChoice(
                     R.string.appearance_song_cover, "square.on.circle", coverStyle, CoverStyle.entries,
                     { if (it == CoverStyle.Circle) stringResource(R.string.appearance_circle) else stringResource(R.string.appearance_square) },

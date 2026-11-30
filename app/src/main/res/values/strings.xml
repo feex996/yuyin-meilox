@@ -1170,4 +1170,8 @@
     <string name="recommend_open_menu">Open navigation menu</string>
     <string name="recommend_search">Search</string>
     <string name="recommend_shuffle">Shuffle</string>
+    <string name="yuyin_appearance_recommend_cover_tint">Cover-color background on For You</string>
+    <string name="yuyin_appearance_recommend_cover_tint_description">A soft gradient from the current cover\'s main color (static, not animated per frame). Turn off to use the blurred cover background.</string>
+    <string name="yuyin_appearance_mini_player_cover_tint">Cover-color mini player</string>
+    <string name="yuyin_appearance_mini_player_cover_tint_description">Adds a faint glow of the current cover\'s color to the mini player.</string>
 </resources>

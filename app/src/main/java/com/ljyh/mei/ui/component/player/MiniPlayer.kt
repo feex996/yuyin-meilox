@@ -1,6 +1,7 @@
 package com.ljyh.mei.ui.component.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
@@ -38,7 +39,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.sheet.recordPlayerContent
 import androidx.compose.ui.draw.alpha
@@ -71,6 +75,8 @@ import com.ljyh.mei.constants.MiniPlayerInlineHeight
 import com.ljyh.mei.constants.MiniPlayerInlineHorizontalPadding
 import com.ljyh.mei.constants.MiniPlayerInlineVerticalTravel
 import com.ljyh.mei.constants.MiniPlayerArtworkCornerRadius
+import com.ljyh.mei.constants.YuyinMiniPlayerCoverTintKey
+import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.extensions.togglePlayPause
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicPlayPauseMotionContent
@@ -228,6 +234,15 @@ private fun MiniPlayerContent(
     val showNextButton by remember(compactProgress) {
         derivedStateOf { 1f - compactProgress.value.coerceIn(0f, 1f) > 0.001f }
     }
+    // 余音：迷你播放条封面取色（QQ 音乐「从 minibar 到播放页，音乐色彩一直陪着你」）。静态取色，换歌时过渡一次。
+    val coverTintEnabled by rememberPreference(YuyinMiniPlayerCoverTintKey, true)
+    val coverSeed = rememberYuyinCoverSeed(mediaMetadata?.coverUrl, coverTintEnabled, "mini-player-cover-tint")
+    val glassIsDark = LocalGlassColors.current.isDark
+    val coverTint by animateColorAsState(
+        targetValue = coverSeed?.copy(alpha = if (glassIsDark) 0.32f else 0.2f) ?: Color.Transparent,
+        animationSpec = tween(500),
+        label = "MiniPlayerCoverTint",
+    )
     GlassSurface(
         modifier = modifier
             .fillMaxWidth()
@@ -262,6 +277,18 @@ private fun MiniPlayerContent(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
+                .drawWithCache {
+                    val tint = coverTint
+                    val brush = Brush.horizontalGradient(
+                        listOf(tint, tint.copy(alpha = 0f)),
+                        startX = 0f,
+                        endX = size.width * 0.85f,
+                    )
+                    val radius = CornerRadius(size.height / 2f)
+                    onDrawBehind {
+                        if (tint.alpha > 0.004f) drawRoundRect(brush = brush, cornerRadius = radius)
+                    }
+                }
                 .onGloballyPositioned { sheet?.miniLayoutCoordinates = it }
                 .padding(horizontal = 4.dp)
                 .onGloballyPositioned {

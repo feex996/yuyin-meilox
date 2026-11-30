@@ -132,6 +132,9 @@ val GlassHdrEffectsKey = booleanPreferencesKey("appearance.glassHdrEffects")
 val ReduceTransparencyKey = booleanPreferencesKey("appearance.reduceTransparency")
 val ColorfulDetailBackgroundsKey = booleanPreferencesKey("appearance.colorfulDetailBackgrounds")
 val PredictiveBackAnimationEnabledKey = booleanPreferencesKey("appearance.predictiveBackAnimationEnabled")
+// 余音：封面取色（静态取色，非逐帧）。默认开启，可在外观设置关闭。
+val YuyinRecommendCoverTintKey = booleanPreferencesKey("yuyin.appearance.recommendCoverTint")
+val YuyinMiniPlayerCoverTintKey = booleanPreferencesKey("yuyin.appearance.miniPlayerCoverTint")
 
 val PlayerStyleKey = stringPreferencesKey("playerStyle")
 val PlayerKeepScreenOnKey = booleanPreferencesKey("player.keepScreenOn")

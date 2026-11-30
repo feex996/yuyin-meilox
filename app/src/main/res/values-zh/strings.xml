@@ -1164,4 +1164,8 @@
     <string name="recommend_open_menu">打开导航菜单</string>
     <string name="recommend_search">搜索</string>
     <string name="recommend_shuffle">换一批</string>
+    <string name="yuyin_appearance_recommend_cover_tint">推荐页封面取色背景</string>
+    <string name="yuyin_appearance_recommend_cover_tint_description">用当前歌曲封面的主色生成柔和渐变背景（静态取色，不逐帧渲染）。关闭后恢复模糊封面背景。</string>
+    <string name="yuyin_appearance_mini_player_cover_tint">迷你播放条封面取色</string>
+    <string name="yuyin_appearance_mini_player_cover_tint_description">在迷你播放条左侧加一层当前封面颜色的淡淡光晕。</string>
 </resources>

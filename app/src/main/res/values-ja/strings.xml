@@ -1092,4 +1092,8 @@
   <string name="recommend_open_menu">ナビゲーションメニューを開く</string>
   <string name="recommend_search">検索</string>
   <string name="recommend_shuffle">シャッフル</string>
+    <string name="yuyin_appearance_recommend_cover_tint">おすすめのカバー色背景</string>
+    <string name="yuyin_appearance_recommend_cover_tint_description">再生中の曲のカバーの主な色から柔らかなグラデーション背景を作ります（静的な抽出で、毎フレーム描画しません）。オフにするとぼかしたカバー背景に戻ります。</string>
+    <string name="yuyin_appearance_mini_player_cover_tint">ミニプレーヤーのカバー色</string>
+    <string name="yuyin_appearance_mini_player_cover_tint_description">ミニプレーヤーの左側に、カバーの色のかすかな光を重ねます。</string>
 </resources>

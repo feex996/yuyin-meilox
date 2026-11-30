@@ -2,7 +2,13 @@ package com.ljyh.mei.ui.screen.main.recommend
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import android.os.Build
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,10 +62,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -84,6 +94,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.kyant.capsule.ContinuousRoundedRectangle
+import com.ljyh.mei.constants.YuyinRecommendCoverTintKey
+import com.ljyh.mei.ui.component.player.rememberYuyinCoverSeed
+import com.ljyh.mei.utils.color.ColorExtractionUtils
+import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.R
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.mediaId
@@ -472,9 +487,13 @@ private fun RecommendPager(
     }
     val actions: SourceContentViewModel = hiltViewModel(key = "recommend-track-actions")
     var selection by remember { mutableStateOf<Pair<Track, Rect>?>(null) }
+    // 余音：封面取色（Spotify「颜色即情绪」/ QQ 音乐魔法色）。只在翻页停稳后取一次色，静态渐变，不逐帧渲染。
+    val coverTintEnabled by rememberPreference(YuyinRecommendCoverTintKey, true)
+    val coverSeed = rememberYuyinCoverSeed(settledItem?.coverUrl, coverTintEnabled, "recommend-cover-tint")
+    val accent = remember(coverSeed) { coverSeed?.let { ColorExtractionUtils.themeAccentColor(it, isDark = true) } }
 
     Box(Modifier.fillMaxSize()) {
-        RecommendBackdrop(settledItem?.coverUrl.orEmpty())
+        RecommendBackdrop(settledItem?.coverUrl.orEmpty(), coverSeed, coverTintEnabled)
         VerticalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
@@ -510,6 +529,7 @@ private fun RecommendPager(
                     },
                     onMore = { bounds -> tracks.getOrNull(page)?.let { selection = it to bounds } },
                     progressPlayer = if (active && ownsPlayback) player else null,
+                    accent = accent,
                 )
             }
         }
@@ -532,6 +552,7 @@ private fun RecommendPage(
     onAddToQueue: () -> Unit,
     onMore: (Rect) -> Unit,
     progressPlayer: PlayerConnection?,
+    accent: Color?,
 ) {
     val context = LocalContext.current
     val cover = remember(item.coverUrl) {
@@ -547,38 +568,44 @@ private fun RecommendPage(
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val side = if (maxWidth < maxHeight) maxWidth else maxHeight
+            val coverInteraction = remember { MutableInteractionSource() }
             AsyncImage(
                 model = cover,
                 contentDescription = stringResource(R.string.recommend_open_player),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(side)
-                    .clip(RoundedCornerShape(18.dp))
+                    .pressScale(coverInteraction, 0.97f)
+                    .clip(ContinuousRoundedRectangle(18.dp))
                     .background(Color.White.copy(alpha = 0.08f))
-                    .clickable(onClick = onCover),
+                    .clickable(interactionSource = coverInteraction, indication = null, onClick = onCover),
             )
         }
         Spacer(Modifier.height(22.dp))
+        // 余音：Spotify 式字体层级——大号粗体标题、略收字距，副标题弱化为次要信息。
         Text(
             text = item.title,
             color = Color.White,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 24.sp,
+            lineHeight = 30.sp,
+            letterSpacing = (-0.3).sp,
+            fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (artists.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = artists,
-                color = Color.White.copy(alpha = 0.7f),
+                color = Color.White.copy(alpha = 0.66f),
                 fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.height(16.dp))
-        if (progressPlayer != null) RecommendProgress(progressPlayer) else Spacer(Modifier.fillMaxWidth().height(3.dp))
+        if (progressPlayer != null) RecommendProgress(progressPlayer, accent ?: Color.White.copy(alpha = 0.9f)) else Spacer(Modifier.fillMaxWidth().height(3.dp))
         Spacer(Modifier.height(16.dp))
         Row(
             Modifier.fillMaxWidth(),
@@ -651,20 +678,39 @@ private fun RoundButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .size(size)
+            .pressScale(interaction, 0.9f)
             .clip(CircleShape)
             .background(background)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { content() }
 }
 
+/** 余音：按下时轻微缩小（汽水/Spotify 式即时反馈）。缩放只在绘制层读取，不触发重组。 */
+@Composable
+private fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float): Modifier {
+    val isPressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (isPressed) pressed else 1f, tween(if (isPressed) 90 else 160), label = "press-scale")
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
 /** 进度只在绘制阶段读取，每 0.5 秒更新一次，不触发重组。 */
 @Composable
-private fun RecommendProgress(player: PlayerConnection) {
+private fun RecommendProgress(player: PlayerConnection, fill: Color) {
     val progress = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(player) {
         while (isActive) {
@@ -680,14 +726,23 @@ private fun RecommendProgress(player: PlayerConnection) {
             .clip(RoundedCornerShape(2.dp))
             .background(Color.White.copy(alpha = 0.2f))
             .drawBehind {
-                drawRect(Color.White.copy(alpha = 0.9f), size = Size(size.width * progress.floatValue, size.height))
+                drawRect(fill, size = Size(size.width * progress.floatValue, size.height))
             },
     )
 }
 
-/** 背景只在翻页停稳后换一次：小尺寸封面放大模糊 + 渐变压暗，只有这一层模糊。 */
+/**
+ * 背景只在翻页停稳后换一次。
+ * 余音：封面取色开启时用封面主色生成柔和渐变（顶部封面色 → 底部近黑，封面位置一圈淡淡弥散光），
+ * 不再做全屏模糊——更省 GPU，且 Android 12 以下（不支持 blur）也不会出现放大的马赛克底图。
+ * 关闭或还没取到色时用原来的模糊封面背景。
+ */
 @Composable
-private fun RecommendBackdrop(url: String) {
+private fun RecommendBackdrop(url: String, seed: Color?, coverTint: Boolean) {
+    if (coverTint && (seed != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) {
+        RecommendColorBackdrop(seed)
+        return
+    }
     val context = LocalContext.current
     Crossfade(targetState = url, animationSpec = tween(450), label = "recommend-backdrop") { target ->
         if (target.isNotBlank()) {
@@ -708,6 +763,37 @@ private fun RecommendBackdrop(url: String) {
                 listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.5f), Color.Black.copy(alpha = 0.82f)),
             ),
         ),
+    )
+}
+
+@Composable
+private fun RecommendColorBackdrop(seed: Color?) {
+    val targetTop = remember(seed) {
+        seed?.let { ColorExtractionUtils.detailBackgroundColor(it, isDark = true) } ?: RecommendBaseColor
+    }
+    val top by animateColorAsState(targetTop, tween(600), label = "recommend-tint-top")
+    val glow by animateColorAsState(seed ?: RecommendBaseColor, tween(600), label = "recommend-tint-glow")
+    Box(
+        Modifier.fillMaxSize().drawWithCache {
+            val wash = Brush.verticalGradient(
+                0f to top,
+                0.55f to lerp(top, RecommendBaseColor, 0.6f),
+                1f to RecommendBaseColor,
+            )
+            val halo = Brush.radialGradient(
+                listOf(glow.copy(alpha = 0.26f), glow.copy(alpha = 0f)),
+                center = Offset(size.width / 2f, size.height * 0.36f),
+                radius = size.width * 0.95f,
+            )
+            val shade = Brush.verticalGradient(
+                listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.55f)),
+            )
+            onDrawBehind {
+                drawRect(wash)
+                drawRect(halo)
+                drawRect(shade)
+            }
+        },
     )
 }
 
