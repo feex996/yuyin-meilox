@@ -17,6 +17,8 @@
 
 Language: [中文](./README.md) | **English** | [日本語](./README_ja-JP.md)
 
+> Note: the Chinese README is the authoritative, most up-to-date document; this translation may lag behind.
+
 ## About
 
 MeiloX is a multi-source music client built on [Mei](https://github.com/ljyh223/Mei). It comes with a removable NetEase Cloud Music source and uses **Jetpack Compose** to bring the layered design, Liquid Glass, and immersive player experience of iOS 27 to Android.

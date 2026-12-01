@@ -1,10 +1,10 @@
 <div align="center">
 
-# [MeiloX](https://github.com/NEORUAA/MeiloX)
+# 余音 YuYin
 
 <img src="./screenshot/logo.png" width="120px" style="border-radius:12px"/>
 
-### 一个基于 Mei 打造的精仿 Apple Music 风格的多音源 Android 音乐客户端
+### 基于 [MeiloX](https://github.com/NEORUAA/MeiloX) 深度定制的精仿 Apple Music 风格多音源 Android 音乐客户端
 
 ![Android](https://img.shields.io/badge/Platform-Android-green?logo=android)
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-blue)
@@ -19,7 +19,7 @@ Language: **中文** | [English](./README_en-US.md) | [日本語](./README_ja-JP
 
 ## 项目简介
 
-MeiloX 是一个基于 [Mei](https://github.com/ljyh223/Mei) 改造的多音源音乐客户端，默认安装可移除的网易云音源，使用 **Jetpack Compose** 构建，尝试把 iOS 27 的层次感、液态玻璃和沉浸式播放器体验带到 Android 上。
+**余音（YuYin）**是基于 [MeiloX](https://github.com/NEORUAA/MeiloX)（上游 [Mei](https://github.com/ljyh223/Mei)）深度定制的多音源音乐客户端，默认内置网易云、GD 聚合台与 QQ 音乐三个音源，使用 **Jetpack Compose** 构建，把 iOS 27 的层次感、液态玻璃和沉浸式播放器体验带到 Android 上。
 
 项目重点放在三个方向：
 
@@ -40,7 +40,21 @@ MeiloX 是一个基于 [Mei](https://github.com/ljyh223/Mei) 改造的多音源�
 - Apple Music 风格全屏播放器、迷你播放器和歌词浮窗；
 - 浅色/深色主题、动态专辑背景和 Liquid Glass 交互效果。
 - 默认安装且可移除的网易云音源、独立 QQ 音乐插件，以及按用户顺序自动切换播放音源。
-- [插件市场](https://github.com/NEORUAA/MeiloX-Source-Registry)、启动版本检查和自动更新，支持开发者提交 PR 上架。
+- [插件市场](https://github.com/NEORUAA/MeiloX-Source-Registry)、启动版本检查和自动更新，支持开发者提交 PR 上架；
+- **音效系统**：10 段均衡器、环绕声宽化、重低音增强、八种一键预设（流行/摇滚/电子/人声/古典/现场/重低音/全景声），以及系统空间音频检测（Android 13+）；
+- **发现页堆叠卡片**：分区精简 + 堆叠滑动牌组，点卡片即播；
+- **多源自愈回退**：GD 聚合源故障时自动降级网易云公开接口，跨平台匹配补灰色歌曲，播放回退并行竞速，起播不卡顿。
+
+## 近期更新
+
+完整版本历史见 [CHANGELOG](CHANGELOG.md)。最近的重点：
+
+| 日期 | 内容 |
+|---|---|
+| 2026-11-30 | QQ 音源 0.3.4：修复海外/VPN 搜索失败、未登录播放改走 JOOX 回退；推荐页封面取色渐变与 Spotify 式排版 |
+| 2026-11-27~30 | GD 插件 1.4.0 + 播放回退并行竞速 + 网易云海外 realIP，修复起播慢/部分歌放不了 |
+| 2026-11-26~27 | GD 插件 1.3.x：故障自愈降级网易云公开接口 + 灰色歌曲跨平台匹配；发现页堆叠卡组 |
+| 2026-11-24~25 | 项目发布：三源内置（网易云/GD/QQ）、音效系统、发现页堆叠卡片、移除首页 |
 
 功能仍在持续调整中，实际可用范围会随版本和音乐源接口状态变化。
 
