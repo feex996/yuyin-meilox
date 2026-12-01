@@ -18,10 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout Glasmio
+      - name: Checkout Glasmio (pinned)
+        # 固定在 2026-11-30 的提交：更新的 Glasmio 要求 compileSdk 37.1，
+        # App 目前是 37.0。升级 App compileSdk 后可改回 ref: main。
         uses: actions/checkout@v4
         with:
           repository: NEORUAA/Glasmio
+          ref: 65194ad7343a390f32e2993b5f4466752a3b3f55
           path: .glasmio-ci
           persist-credentials: false
 
