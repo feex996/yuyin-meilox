@@ -7,9 +7,18 @@ import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.Player.REPEAT_MODE_OFF
 import androidx.media3.common.Player.REPEAT_MODE_ONE
 import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.source.ShuffleOrder
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.metadata
 import java.util.ArrayDeque
+
+/** 余音：开启随机播放时重新生成洗牌顺序。Media3 的洗牌序列在队列生命周期内只生成一次，
+ *  同一队列反复开关随机、或重启恢复队列后序列都相同；这里强制按新随机种子重排，
+ *  当前正在播放的歌曲不受影响（setShuffleOrder 不打断播放）。 */
+fun Player.rerandomizeShuffleOrder() {
+    if (mediaItemCount < 2) return
+    setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(mediaItemCount, System.nanoTime()))
+}
 
 fun Player.togglePlayPause() {
     if (!playWhenReady && playbackState == Player.STATE_IDLE) {

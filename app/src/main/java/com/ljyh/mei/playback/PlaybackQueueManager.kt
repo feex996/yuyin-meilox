@@ -14,6 +14,7 @@ import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toSourceTrack
+import com.ljyh.mei.extensions.rerandomizeShuffleOrder
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
@@ -1067,6 +1068,7 @@ class PlaybackQueueManager(
                     _isShuffleModeEnabled.value = true
                     if (!preferCloud || identityOnlyShuffle) {
                         (player as? StableDeckPlayer)?.setPlaybackOrder(initialOrder)
+                            ?: player.rerandomizeShuffleOrder()
                         player.shuffleModeEnabled = true
                     }
                 }
@@ -1182,6 +1184,8 @@ class PlaybackQueueManager(
         if (stablePlayer == null) {
             if (queue == null) {
                 _isShuffleModeEnabled.value = true
+                // 余音：Media3 的洗牌序列随队列生成后固定，开启随机时重新洗牌，保证每次序列不同
+                player.rerandomizeShuffleOrder()
                 player.shuffleModeEnabled = true
             }
             return
