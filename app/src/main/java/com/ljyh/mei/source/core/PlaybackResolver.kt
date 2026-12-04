@@ -57,8 +57,9 @@ class PlaybackResolver(
         /**
          * 插件内部自带多段回退链的源，单源超时放宽。
          * QQ 音乐 0.3.5 未登录时在插件内走「歌曲详情 → JOOX 搜索 → 直链」三段请求（跨境每段 0.3~3 秒），同样放宽。
+         * 网易云播放请求每段限时 4 秒，给现代接口到 legacy 接口的回退链共 12 秒尝试预算。
          */
-        val LONG_CHAIN_PROVIDERS = setOf("xyz.gdstudio.music", "qqmusic")
+        val LONG_CHAIN_PROVIDERS = setOf("xyz.gdstudio.music", "qqmusic", "netease")
         const val LONG_CHAIN_TIMEOUT_MS = 12_000L
         /**
          * 余音：一次解析（原始源 + 全部回退源 + 替代版本）的总预算。单源超时 8~12 秒、错峰 2.5 秒，
@@ -140,7 +141,7 @@ class PlaybackResolver(
 
     /**
      * 余音：单源超时。原来每个源 12 秒、串行排队，原始源（网易云）+ GD + QQ + 替代版本最坏要等 40~60 秒才报错。
-     * 现在普通源 8 秒；GD 插件内部本身还有「GD→网易直链→跨平台匹配」多段请求，给 12 秒。
+     * 现在普通源 8 秒；GD、QQ、网易云插件内部含多段请求或接口回退，单源总尝试给 12 秒。
      */
     private fun timeoutFor(provider: MusicProvider): Long =
         if (provider.id in LONG_CHAIN_PROVIDERS) maxOf(attemptTimeoutMs, LONG_CHAIN_TIMEOUT_MS) else attemptTimeoutMs

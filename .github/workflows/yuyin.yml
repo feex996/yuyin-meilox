@@ -48,6 +48,21 @@ jobs:
         with:
           gradle-version: current
 
+      - name: Test bundled NetEase playback recovery
+        run: node --test scripts/test-netease-playback.cjs
+
+      - name: Test source request deadlines and cancellation
+        run: >-
+          gradle :app:testReleaseUnitTest
+          --tests '*.ScriptPluginPolicyTest.requestTimeoutMsAcceptsOnlyBoundedJsonIntegersAndDefaultsToFifteenSeconds'
+          --tests '*.ScriptPluginPolicyTest.selectedApiAdmissionDeadlineExpiresAtFourSecondsWithoutAddingPermits'
+          --tests '*.ScriptPluginPolicyTest.apiAdmissionHasAnEndToEndDeadlineAndCallerCancellationDoesNotConsumeASlot'
+          -Pglasmio.source=true
+          -Pmei.applicationId=com.feex996.yuyin
+          -Pmei.buildCommitSha=${{ github.sha }}
+          -Pmei.ciRunNumber=${{ github.run_number }}
+          -Pmei.ciRunAttempt=${{ github.run_attempt }}
+
       - name: Build release APK (R8 优化，比 debug 流畅很多)
         run: >-
           gradle assembleRelease

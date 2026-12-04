@@ -203,8 +203,17 @@ class ScriptNetworkPolicy(
         return artworkUri(file)
     }
 
-    suspend fun request(request: JsonObject, ensureCurrent: () -> Unit = {}): JsonObject = networkDeadline(ensureCurrent) {
-        apiConcurrency.withPermit { performRequest(request, ensureCurrent) }
+    suspend fun request(request: JsonObject, ensureCurrent: () -> Unit = {}): JsonObject =
+        networkDeadline(ensureCurrent, requestTimeoutMs(request)) {
+            apiConcurrency.withPermit { performRequest(request, ensureCurrent) }
+        }
+
+    internal fun requestTimeoutMs(request: JsonObject): Long {
+        val value = request.get("timeoutMs") ?: return REQUEST_TIMEOUT_MS
+        if (!value.isJsonPrimitive || !value.asJsonPrimitive.isNumber || !value.asString.matches(Regex("[0-9]+"))) denied()
+        val timeoutMs = value.asString.toLongOrNull() ?: denied()
+        if (timeoutMs !in 1_000L..REQUEST_TIMEOUT_MS) denied()
+        return timeoutMs
     }
 
     private suspend fun performRequest(request: JsonObject, ensureCurrent: () -> Unit): JsonObject {
@@ -243,9 +252,13 @@ class ScriptNetworkPolicy(
         return exchange(requestClient.newCall(builder.build()), ensureCurrent) { response, _ -> responsePayload(response, responseEncoding) }
     }
 
-    /** The deadline includes admission, OkHttp dispatch, SDK work and consuming the body. */
-    private suspend fun <T> networkDeadline(ensureCurrent: () -> Unit, block: suspend () -> T): T = try {
-        withTimeout(REQUEST_TIMEOUT_MS) { block() }
+    /** The selected deadline includes admission, OkHttp dispatch, SDK work and consuming the body. */
+    private suspend fun <T> networkDeadline(
+        ensureCurrent: () -> Unit,
+        timeoutMs: Long = REQUEST_TIMEOUT_MS,
+        block: suspend () -> T,
+    ): T = try {
+        withTimeout(timeoutMs) { block() }
     } catch (_: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
         ensureCurrent()

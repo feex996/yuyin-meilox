@@ -290,6 +290,55 @@ class ScriptPluginPolicyTest {
         assertEquals(ScriptNetworkPolicy.API_CONCURRENCY, permits.availablePermits)
     }
 
+    @Test fun requestTimeoutMsAcceptsOnlyBoundedJsonIntegersAndDefaultsToFifteenSeconds() {
+        val policy = ScriptNetworkPolicy(listOf("api.example.com"))
+        assertEquals(15_000L, policy.requestTimeoutMs(json("{}")))
+        for (timeoutMs in listOf(1_000L, 4_000L, ScriptNetworkPolicy.REQUEST_TIMEOUT_MS)) {
+            assertEquals(timeoutMs, policy.requestTimeoutMs(json("""{"timeoutMs":$timeoutMs}""")))
+        }
+        for (value in listOf("null", "\"4000\"", "true", "false", "4000.0", "4000.5", "4e3",
+            "999", "15001", "0", "-1000", "9223372036854775808", "{}", "[]")) {
+            assertEquals("timeoutMs=$value", SourceErrorCode.PLUGIN, assertThrows(SourceException::class.java) {
+                policy.requestTimeoutMs(json("""{"timeoutMs":$value}"""))
+            }.code)
+        }
+    }
+
+    @Test fun selectedApiAdmissionDeadlineExpiresAtFourSecondsWithoutAddingPermits() = runTest {
+        val policy = ScriptNetworkPolicy(listOf("api.example.com"))
+        val field = ScriptNetworkPolicy::class.java.getDeclaredField("apiConcurrency").apply { isAccessible = true }
+        val permits = field.get(policy) as kotlinx.coroutines.sync.Semaphore
+        repeat(ScriptNetworkPolicy.API_CONCURRENCY) { permits.acquire() }
+        try {
+            val request = json("""{"url":"https://api.example.com/feed","timeoutMs":4000}""")
+            val expired = async { runCatching { policy.request(request) } }
+            runCurrent()
+            advanceTimeBy(3_999)
+            runCurrent()
+            assertFalse("The selected deadline must not expire early", expired.isCompleted)
+            assertEquals(0, permits.availablePermits)
+            advanceTimeBy(1)
+            runCurrent()
+            assertTrue("API admission must expire at the selected 4,000 ms deadline", expired.isCompleted)
+            assertEquals(SourceErrorCode.TIMEOUT, (expired.await().exceptionOrNull() as SourceException).code)
+            assertEquals("An expired waiter never acquired a permit to release", 0, permits.availablePermits)
+
+            val cancelled = async { policy.request(request) }
+            runCurrent()
+            cancelled.cancelAndJoin()
+            assertTrue(cancelled.isCancelled)
+            val outerTimeout = async {
+                runCatching { kotlinx.coroutines.withTimeout(1_000) { policy.request(request) } }
+            }
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue("An outer timeout must remain cancellation", outerTimeout.await().exceptionOrNull() is TimeoutCancellationException)
+            assertEquals(0, permits.availablePermits)
+        } finally { repeat(ScriptNetworkPolicy.API_CONCURRENCY) { permits.release() } }
+        assertEquals(ScriptNetworkPolicy.API_CONCURRENCY, permits.availablePermits)
+    }
+
     @Test fun cachedArtworkBypassesOccupiedDownloadSlotsAndStillChecksItsOwner() = kotlinx.coroutines.runBlocking {
         val policy = ScriptNetworkPolicy(listOf("images.example.com"))
         val directory = java.nio.file.Files.createTempDirectory("cached-artwork").toFile()
