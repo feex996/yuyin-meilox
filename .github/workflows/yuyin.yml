@@ -53,7 +53,7 @@ jobs:
 
       - name: Test source request deadlines and cancellation
         run: >-
-          gradle :app:testReleaseUnitTest
+          gradle :app:testDebugUnitTest
           --tests '*.ScriptPluginPolicyTest.requestTimeoutMsAcceptsOnlyBoundedJsonIntegersAndDefaultsToFifteenSeconds'
           --tests '*.ScriptPluginPolicyTest.selectedApiAdmissionDeadlineExpiresAtFourSecondsWithoutAddingPermits'
           --tests '*.ScriptPluginPolicyTest.apiAdmissionHasAnEndToEndDeadlineAndCallerCancellationDoesNotConsumeASlot'
