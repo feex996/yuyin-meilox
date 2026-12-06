@@ -866,10 +866,11 @@ private fun RecommendPage(
     ) {
         val landscape = maxWidth >= 540.dp && maxWidth > maxHeight
         val compact = maxHeight < 480.dp || fontScale > 1.3f
+        val landscapeArtworkSize = minOf(maxWidth * 0.38f, maxHeight).coerceAtLeast(0.dp)
+        val compactArtworkSize = minOf(maxWidth * 0.58f, 200.dp)
         if (landscape) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                val side = minOf(maxWidth * 0.38f, maxHeight).coerceAtLeast(0.dp)
-                artwork(Modifier.size(side))
+                artwork(Modifier.size(landscapeArtworkSize))
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { information() }
             }
         } else if (compact) {
@@ -877,7 +878,7 @@ private fun RecommendPage(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                artwork(Modifier.size(minOf(maxWidth * 0.58f, 200.dp)))
+                artwork(Modifier.size(compactArtworkSize))
                 Spacer(Modifier.height(20.dp))
                 Column(Modifier.fillMaxWidth()) { information() }
             }
