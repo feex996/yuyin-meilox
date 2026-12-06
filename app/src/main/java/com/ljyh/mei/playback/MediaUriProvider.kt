@@ -14,6 +14,7 @@ import com.ljyh.mei.data.model.room.SourceType
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.PlaybackResolver
 import com.ljyh.mei.source.core.SourceRouter
+import com.ljyh.mei.source.core.SourceSettings
 import com.ljyh.mei.source.core.audioResourceIdentity
 import com.ljyh.mei.di.repository.SongRepository
 import com.ljyh.mei.di.repository.DownloadRepository
@@ -97,8 +98,7 @@ class MediaUriProvider @Inject constructor(
      * ResolvingDataSource 每次 open（起播、seek、断点续传、预加载）都会重新解析；没有这层缓存时，
      * 原始音源拿不到直链的歌每次都要重走「原始源失败 → 回退源搜索匹配 → 解析」，跨境网络下每次多等数秒。
      */
-    private data class CachedResolution(val expiresAtMs: Long, val stateVersion: Long, val generation: String, val source: ResolvedMediaSource)
-    private val resolutionCache = ConcurrentHashMap<String, CachedResolution>()
+    private val resolutionCache = PlaybackResolutionCache<ResolvedMediaSource>()
     private val availableQualityCache = ConcurrentHashMap<String, AvailableQualities>()
     private val resolvedSources = ConcurrentHashMap<String, ResolvedMediaSource>()
     private val trackMetadata = ConcurrentHashMap<TrackRef, Track>()
@@ -228,26 +228,33 @@ class MediaUriProvider @Inject constructor(
         } else {
             quality
         }
-        val generation = router.registry.providers.value.joinToString { "${it.instanceId.value}:${it.version}:${it.status}" }
+        val settings = playbackResolver.snapshotSettings()
+        val accounts = snapshotPlaybackResolutionAccounts(router.registry, ref, settings)
+        val cacheContext = resolutionCacheContext(settings, accounts)
         val resolutionKey = "$mediaId|${normalizePlaybackQuality(fallbackQuality)}"
-        resolutionCache[resolutionKey]?.let { cached ->
-            val usable = cached.expiresAtMs > System.currentTimeMillis() && cached.stateVersion == stateVersion &&
-                cached.generation == generation && cached.source.sourceIdentity?.let { sourceIsRejected(mediaId, it) } != true
-            if (usable) return synchronized(qualityStateLock) {
+        resolutionCache.get(resolutionKey, cacheContext) { source ->
+            source.sourceIdentity?.let { sourceIsRejected(mediaId, it) } != true
+        }?.let { cached ->
+            val currentSettings = playbackResolver.snapshotSettings()
+            val currentAccounts = snapshotPlaybackResolutionAccounts(router.registry, ref, currentSettings)
+            return synchronized(qualityStateLock) {
                 ensureCurrentState(stateVersion)
-                rememberResolvedSource(mediaId, cached.source)
+                cacheContext.ensureCurrent(resolutionCacheContext(currentSettings, currentAccounts))
+                rememberResolvedSource(mediaId, cached)
             }
-            resolutionCache.remove(resolutionKey, cached)
         }
         val resolution = try { playbackResolver.resolve(
             track, fallbackQuality,
             excludedResources = rejectedSources[mediaId]?.mapNotNull {
                 runCatching { String(java.util.Base64.getUrlDecoder().decode(it), Charsets.UTF_8) }.getOrNull()
             }?.toSet().orEmpty(),
+            settingsSnapshot = settings,
             originalResolver = { resolveOriginResource(mediaId, ref, quality, stateVersion, allowDolby = allowDolby) },
         ) } catch (error: com.ljyh.mei.source.core.PlaybackResolutionException) {
             throw SourceNotFoundException("No playable source is available", error)
         }
+        val currentSettings = playbackResolver.snapshotSettings()
+        val currentAccounts = snapshotPlaybackResolutionAccounts(router.registry, ref, currentSettings)
         return synchronized(qualityStateLock) {
             ensureCurrentState(stateVersion)
             val identity = java.util.Base64.getUrlEncoder().withoutPadding()
@@ -263,16 +270,21 @@ class MediaUriProvider @Inject constructor(
             val now = System.currentTimeMillis()
             val cacheUntil = minOf(now + RESOLUTION_CACHE_MAX_MS,
                 resolution.resource.expiresAtMs?.minus(RESOLUTION_EXPIRY_MARGIN_MS) ?: (now + DEFAULT_URL_CACHE_TTL_MS))
-            if (cacheUntil > now) {
-                resolutionCache[resolutionKey] = CachedResolution(cacheUntil, stateVersion, generation, source)
-                if (resolutionCache.size > 256) {
-                    resolutionCache.entries.sortedBy { it.value.expiresAtMs }.take(resolutionCache.size - 256)
-                        .forEach { resolutionCache.remove(it.key, it.value) }
-                }
-            }
-            rememberResolvedSource(mediaId, source)
+            val currentSource = resolutionCache.store(
+                resolutionKey, source, cacheUntil, cacheContext, resolutionCacheContext(currentSettings, currentAccounts), now,
+            )
+            rememberResolvedSource(mediaId, currentSource)
         }
     }
+
+    private fun resolutionCacheContext(settings: SourceSettings, accounts: Map<String, String?>): PlaybackResolutionCacheContext =
+        PlaybackResolutionCacheContext(
+            stateVersion = qualityStateVersion.get(),
+            registryRevision = router.registry.revision.value,
+            providerGeneration = router.registry.providers.value.joinToString { "${it.instanceId.value}:${it.version}:${it.status}" },
+            policy = settings.playbackResolutionPolicy(),
+            accountRevisions = accounts,
+        )
 
     /** Downloads refresh credentials in the worker and never persist resource headers. */
     internal suspend fun resolveDownloadSource(track: Track, quality: String): PlaybackResolution {
@@ -457,10 +469,7 @@ class MediaUriProvider @Inject constructor(
         urlCache.keys
             .filter { it.startsWith(prefix) }
             .forEach(urlCache::remove)
-        val resolutionPrefix = "${mediaId.trim()}|"
-        resolutionCache.keys
-            .filter { it.startsWith(resolutionPrefix) }
-            .forEach(resolutionCache::remove)
+        resolutionCache.invalidate("${mediaId.trim()}|")
     }
 
     private suspend fun verifyAvailableQuality(

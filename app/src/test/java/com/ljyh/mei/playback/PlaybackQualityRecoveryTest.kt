@@ -52,16 +52,55 @@ class PlaybackQualityRecoveryTest {
     }
 
     @Test
-    fun anUnavailableFallbackDoesNotHideAnEarlierNetworkOutage() {
+    fun mixedResourceAndNetworkFailuresDoNotRestartWholeFallbackChain() {
+        for (permanent in listOf(SourceErrorCode.UNAVAILABLE, SourceErrorCode.NOT_FOUND, SourceErrorCode.AUTH_REQUIRED)) {
+            for (transient in listOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)) {
+                val attempts = listOf(
+                    ResolutionAttempt(ProviderInstanceId("netease"), null, transient),
+                    ResolutionAttempt(ProviderInstanceId("qqmusic"), null, permanent),
+                )
+                for (ordered in listOf(attempts, attempts.reversed())) {
+                    val resolution = PlaybackResolutionException(ordered, SourceException(ordered.last().error!!))
+                    val wrapped = SourceNotFoundException("No playable source is available", resolution)
+
+                    assertFalse(isTemporaryPlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, wrapped))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun allTransportFailuresRemainTemporary() {
+        val attempts = listOf(
+            ResolutionAttempt(ProviderInstanceId("netease"), null, SourceErrorCode.NETWORK),
+            ResolutionAttempt(ProviderInstanceId("qqmusic"), null, SourceErrorCode.TIMEOUT),
+        )
+        val wrapped = SourceNotFoundException("No playable source is available", PlaybackResolutionException(attempts))
+
+        assertTrue(isTemporaryPlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, wrapped))
+    }
+
+    @Test
+    fun emptyResolutionWrappersRetainTheirNestedNetworkCauses() {
         for (code in listOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)) {
-            val attempts = listOf(
-                ResolutionAttempt(ProviderInstanceId("netease"), null, code),
-                ResolutionAttempt(ProviderInstanceId("qqmusic"), null, SourceErrorCode.UNAVAILABLE),
-            )
-            val resolution = PlaybackResolutionException(attempts, SourceException(SourceErrorCode.UNAVAILABLE))
-            val wrapped = SourceNotFoundException("No playable source is available", resolution)
+            val inner = PlaybackResolutionException(emptyList(), SourceException(code))
+            val outer = PlaybackResolutionException(emptyList(), inner)
+            val wrapped = SourceNotFoundException("No playable source is available", outer)
 
             assertTrue(isTemporaryPlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, wrapped))
+        }
+    }
+
+    @Test
+    fun resolutionsWithoutTransportEvidenceRemainUnavailable() {
+        val attempts = listOf(
+            ResolutionAttempt(ProviderInstanceId("netease"), null, SourceErrorCode.UNAVAILABLE),
+            ResolutionAttempt(ProviderInstanceId("qqmusic"), null, SourceErrorCode.NOT_FOUND),
+        )
+        for (evidence in listOf(emptyList(), attempts)) {
+            val wrapped = SourceNotFoundException("No playable source is available", PlaybackResolutionException(evidence))
+
+            assertFalse(isTemporaryPlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, wrapped))
         }
     }
 

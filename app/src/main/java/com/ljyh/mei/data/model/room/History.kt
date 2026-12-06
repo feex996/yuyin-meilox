@@ -26,7 +26,22 @@ data class PlaybackHistory(
 
     val songId: String,      // 关联 Song 表的 id
 
-    val playedAt: Long       // 播放时间戳 (System.currentTimeMillis())
+    val playedAt: Long,      // 播放时间戳 (System.currentTimeMillis())
+
+    // Unknown legacy ownership stays null; it must never become a signed-in user's preference.
+    val ownerKey: String? = null,
+    val playedDurationMs: Long? = null,
+    val endReason: String? = null,
+)
+
+/** A separate projection keeps the existing history UI and imported history unchanged. */
+data class PersonalHistoryItem(
+    @Embedded val song: Song,
+    val historyId: Long,
+    val playedAt: Long,
+    val ownerKey: String?,
+    val playedDurationMs: Long?,
+    val endReason: String?,
 )
 
 data class HistoryItem(

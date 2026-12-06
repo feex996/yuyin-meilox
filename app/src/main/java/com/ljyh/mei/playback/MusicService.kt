@@ -70,7 +70,6 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import coil3.SingletonImageLoader
-import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -102,7 +101,8 @@ import com.ljyh.mei.data.model.room.Song
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toSourceTrack
-import com.ljyh.mei.di.repository.HistoryRepository
+import com.ljyh.mei.data.model.ListeningOwner
+import com.ljyh.mei.data.repository.PersonalListeningRepository
 import com.ljyh.mei.di.repository.LocalPlaylistRepository
 import com.ljyh.mei.di.repository.PlaylistSongCrossRefRepository
 import com.ljyh.mei.di.repository.SongRepository
@@ -125,6 +125,7 @@ import com.ljyh.mei.widget.WidgetLyrics
 import com.ljyh.mei.widget.decodeWidgetContent
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -203,10 +204,17 @@ class MusicService : MediaLibraryService(),
     lateinit var sleepTimerNotification: SleepTimerNotification
         private set
     private val serviceJob = SupervisorJob()
+    private var localControllerFuture: ListenableFuture<MediaController>? = null
     var scope = CoroutineScope(Dispatchers.Main + serviceJob)
     private val automaticCachePlayback = AutomaticCachePlaybackTracker(scope)
     private lateinit var playbackHistoryReporter: PlaybackHistoryReporter
     private val playbackHistorySession = PlaybackHistorySession()
+    private data class LocalListeningPlayback(
+        val mediaId: String,
+        val startedAtMs: Long,
+        val historyId: CompletableDeferred<Long?> = CompletableDeferred(),
+    )
+    private var localListeningPlayback: LocalListeningPlayback? = null
     private var platformHistorySuppressedFor: String? = null
     private var playbackSnapshotJob: Job? = null
     private var periodicSnapshotJob: Job? = null
@@ -270,7 +278,7 @@ class MusicService : MediaLibraryService(),
 
 
     @Inject
-    lateinit var historyRepository: HistoryRepository
+    lateinit var personalListeningRepository: PersonalListeningRepository
 
     @Inject
     lateinit var songRepository: SongRepository
@@ -584,8 +592,7 @@ class MusicService : MediaLibraryService(),
             }
         }
         val sessionToken = SessionToken(this, ComponentName(this, MusicService::class.java))
-        val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
-        controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
+        localControllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -1343,9 +1350,9 @@ class MusicService : MediaLibraryService(),
     }
 
 
-    private suspend fun recordHistory(mediaItem: MediaItem, playedAt: Long) {
+    private suspend fun recordHistory(mediaItem: MediaItem, playedAt: Long, owner: ListeningOwner?): Long? {
         val trackMetadata = mediaItem.metadata
-        if (trackMetadata?.isPodcast == true) return
+        if (trackMetadata?.isPodcast == true) return null
         val metadata = mediaItem.mediaMetadata
         val artistList = metadata.extras?.getStringArrayList("artist_list")
             ?.filter { it.isNotBlank() }
@@ -1384,7 +1391,7 @@ class MusicService : MediaLibraryService(),
             sourceType = if (trackMetadata?.isLocal == true) com.ljyh.mei.data.model.room.SourceType.LOCAL
                 else com.ljyh.mei.data.model.room.SourceType.STREAM,
         )
-        historyRepository.addToHistory(song, playedAt)
+        return personalListeningRepository.recordStart(song, playedAt, owner)
     }
 
     private fun MediaItem.playbackHistoryTrackOrNull(): TrackRef? {
@@ -1399,10 +1406,20 @@ class MusicService : MediaLibraryService(),
     }
 
     private fun recordPlaybackStart(mediaItem: MediaItem, startedAtMs: Long) {
+        val capture = personalListeningRepository.capturePlaybackOwner(mediaItem.metadata?.trackRef?.providerId)
+        val localPlayback = LocalListeningPlayback(mediaItem.mediaId, startedAtMs)
+        localListeningPlayback = localPlayback
         scope.launchPlaybackHistoryPersistence {
-            try { recordHistory(mediaItem, startedAtMs) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { Timber.tag("MusicService").e(error, "add history record error") }
+            try {
+                val owner = capture?.let { personalListeningRepository.resolveOwner(it) }
+                localPlayback.historyId.complete(recordHistory(mediaItem, startedAtMs, owner))
+            } catch (cancelled: CancellationException) {
+                localPlayback.historyId.complete(null)
+                throw cancelled
+            } catch (error: Exception) {
+                localPlayback.historyId.complete(null)
+                Timber.tag("MusicService").e(error, "add history record error")
+            }
         }
         val ref = mediaItem.playbackHistoryTrackOrNull() ?: return
         val metadata = mediaItem.metadata
@@ -1418,6 +1435,22 @@ class MusicService : MediaLibraryService(),
 
     private fun recordPlaybackDuration(completed: CompletedPlaybackHistorySession?) {
         completed ?: return
+        val localPlayback = localListeningPlayback?.takeIf {
+            it.mediaId == completed.mediaId && it.startedAtMs == completed.startedAtMs
+        }
+        if (localPlayback != null) {
+            localListeningPlayback = null
+            scope.launchPlaybackHistoryPersistence {
+                try {
+                    val historyId = localPlayback.historyId.await() ?: return@launchPlaybackHistoryPersistence
+                    personalListeningRepository.recordCompleted(historyId, completed.playedDurationMs, completed.endReason)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Timber.tag("MusicService").e(error, "complete local history record error")
+                }
+            }
+        }
         val actual = mediaUriProvider.resolvedMediaSource(completed.mediaId)?.resolution
         val origin = TrackRefCodec.decode(completed.mediaId) ?: return
         if (platformHistorySuppressedFor == completed.mediaId || !canReportProviderPlayback(origin, actual)) return
@@ -1741,7 +1774,9 @@ class MusicService : MediaLibraryService(),
             playbackHistoryReporter.close()
         }
         persistPlaybackSnapshotBlocking()
-        CacheManager.release()
+        // SimpleCache is process-owned and shared with background readers across service restarts.
+        localControllerFuture?.let(MediaController::releaseFuture)
+        localControllerFuture = null
         mediaSession.release()
         player.removeListener(this)
         sleepTimer.clear()

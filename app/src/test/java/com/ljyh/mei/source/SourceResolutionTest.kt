@@ -16,6 +16,8 @@ import com.ljyh.mei.ui.screen.search.searchableProviders
 import com.ljyh.mei.ui.screen.search.sourceSearchHasMore
 import com.ljyh.mei.ui.screen.search.supportedSourceSearchType
 import kotlinx.coroutines.*
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.*
@@ -1595,7 +1597,8 @@ class SourceResolutionTest {
             return AudioResource("https://audio.example/$id", "standard", contentId = "bytes")
         }
     }
-    private fun resolver(providers: List<MusicProvider>, settings: SourceSettings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf("a", "b", "c"))) = PlaybackResolver(ProviderRegistry(providers), { settings })
+    private fun TestScope.resolver(providers: List<MusicProvider>, settings: SourceSettings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf("a", "b", "c"))) =
+        PlaybackResolver(ProviderRegistry(providers), { settings }, attemptDispatcher = StandardTestDispatcher(testScheduler))
 
     @Test fun originalSuccessStopsFallbackAndPreservesIdentity() = runTest {
         val origin = Provider("original", original)
@@ -1747,14 +1750,73 @@ class SourceResolutionTest {
         try { resolver(listOf(origin, a)).resolve(original, "standard", originalResolver = { throw CancellationException() }); fail() }
         catch (_: CancellationException) { assertEquals(0, a.calls) }
     }
+    @Test fun callerCancellationStopsResolutionWithoutTryingAnotherProvider() = runTest {
+        val origin = Provider("original", original)
+        val alternate = Provider("a", track("a"))
+        val resolver = resolver(listOf(origin, alternate))
+        val entered = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val request = async {
+            resolver.resolve(original, "standard", originalResolver = {
+                entered.complete(Unit)
+                try { awaitCancellation() } finally { cancelled.complete(Unit) }
+            })
+        }
+        entered.await()
+        request.cancelAndJoin()
+        cancelled.await()
+        assertTrue(request.isCancelled)
+        assertEquals(0, alternate.calls)
+        assertTrue(resolver.lastAttempts.value.isEmpty())
+        assertNull(resolver.lastResolution.value)
+    }
+
     @Test fun timeoutIsBoundedAndContinues() = runTest {
         val origin = Provider("original", original)
         val a = Provider("a", track("a"))
-        val resolver = PlaybackResolver(ProviderRegistry(listOf(origin, a)), { SourceSettings(true, true, listOf("a")) }, 100)
+        val resolver = PlaybackResolver(ProviderRegistry(listOf(origin, a)), { SourceSettings(true, true, listOf("a")) },
+            attemptTimeoutMs = 100, attemptDispatcher = StandardTestDispatcher(testScheduler))
         val result = resolver.resolve(original, "standard", originalResolver = { delay(500); error("unreachable") })
         assertEquals(SourceErrorCode.TIMEOUT, result.attempts.first().error)
         assertEquals("a", result.actualAudioProviderId)
     }
+    @Test fun alternateRecordingSharesTheOriginalResolutionBudget() = runTest {
+        val alternate = original.copy(ref = TrackRef("original", "live-1"), title = "Song (Live)")
+        var searches = 0
+        var playbackCalls = 0
+        val origin = object : MusicProvider, CatalogCapability, PlaybackCapability {
+            override val id = "original"
+            override val displayName = id
+            override val capabilities = setOf(SourceCapability.SEARCH, SourceCapability.TRACK, SourceCapability.PLAYBACK)
+            override suspend fun getTrack(ref: TrackRef) = original
+            override suspend fun search(query: String, page: PageRequest): SourcePage<Track> {
+                searches++
+                delay(9_000)
+                return SourcePage(listOf(alternate))
+            }
+            override suspend fun resolve(ref: TrackRef, requestedQuality: String): AudioResource {
+                playbackCalls++
+                return AudioResource("https://audio.example/alternate", "standard")
+            }
+        }
+        val resolver = PlaybackResolver(ProviderRegistry(listOf(origin)), { SourceSettings(allowAlternateVersions = true) },
+            attemptTimeoutMs = 30_000, attemptDispatcher = StandardTestDispatcher(testScheduler))
+        val startedAt = testScheduler.currentTime
+        try {
+            resolver.resolve(original, "standard", originalResolver = {
+                delay(12_000)
+                throw SourceException(SourceErrorCode.UNAVAILABLE)
+            })
+            fail("Alternate recordings must share the original resolution's total budget")
+        } catch (error: PlaybackResolutionException) {
+            assertEquals(SourceErrorCode.TIMEOUT, error.code)
+            assertEquals(SourceErrorCode.TIMEOUT, (error.cause as? SourceException)?.code)
+        }
+        assertEquals(startedAt + 20_000, testScheduler.currentTime)
+        assertEquals(1, searches)
+        assertEquals(0, playbackCalls)
+    }
+
     @Test fun repeatedConcurrentRequestsShareTheSuccessfulResolution() = runTest {
         val origin = Provider("original", original)
         val resolver = resolver(listOf(origin))
@@ -1773,7 +1835,11 @@ class SourceResolutionTest {
     @Test fun matchingRejectsVersionsCoversAndAmbiguity() {
         val matcher = TrackMatcher()
         assertTrue(matcher.rank(original, listOf(track("a", "Song (Live)"), track("b").copy(version = "cover"))).isEmpty())
-        assertNull(matcher.automatic(matcher.rank(original, listOf(track("a"), track("b")))))
+        val duplicates = matcher.rank(original, listOf(track("a"), track("b")))
+        assertEquals(duplicates.first(), matcher.automatic(duplicates))
+        val ambiguous = matcher.rank(original, listOf(track("a"), track("b", duration = 202_500)))
+        assertEquals(2, ambiguous.size)
+        assertNull(matcher.automatic(ambiguous))
         assertNull(matcher.automatic(matcher.rank(original, listOf(track("a", duration = 230_000)))))
         assertNotNull(matcher.automatic(matcher.rank(original, listOf(track("a")))))
         assertTrue(matcher.rank(original, listOf(track("a").copy(album = SourceAlbum("Live")))).isEmpty())

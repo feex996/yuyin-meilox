@@ -1,0 +1,80 @@
+name: YuYin quality checks
+
+on:
+  push:
+    branches: [fix/yuyin-listening-experience]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yuyin-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out compatible Glasmio source
+        uses: actions/checkout@v4
+        with:
+          repository: NEORUAA/Glasmio
+          ref: 65194ad7343a390f32e2993b5f4466752a3b3f55
+          path: .glasmio-ci
+          persist-credentials: false
+      - name: Place Glasmio beside the application
+        run: mv "$GITHUB_WORKSPACE/.glasmio-ci" "$GITHUB_WORKSPACE/../Glasmio"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 15859902
+          packages: platform-tools
+      - name: Install Android build dependencies
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+          cache-read-only: false
+      - name: Test bundled playback recovery
+        run: node --test scripts/test-netease-playback.cjs
+      - name: Run Android unit tests
+        run: >-
+          gradle :app:testDebugUnitTest
+          -Pglasmio.source=true
+          -Pmei.applicationId=com.feex996.yuyin.review
+          -Pmei.buildCommitSha=${{ github.sha }}
+          --stacktrace
+      - name: Compile review APK
+        if: ${{ !cancelled() }}
+        run: >-
+          gradle :app:assembleDebug
+          -Pglasmio.source=true
+          -Pmei.applicationId=com.feex996.yuyin.review
+          -Pmei.buildCommitSha=${{ github.sha }}
+          --stacktrace
+      - name: Verify generated Room schemas
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code -- app/schemas
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yuyin-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+            app/schemas/
+          if-no-files-found: ignore
+      - name: Upload review APK
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: yuyin-review-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
