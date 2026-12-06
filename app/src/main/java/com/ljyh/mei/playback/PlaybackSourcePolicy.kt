@@ -213,26 +213,23 @@ internal fun shouldRetryOnlinePlaybackSource(errorCode: Int): Boolean = when (er
 
 /** Shared runtime and network outages must not reject resources or advance the queue. */
 internal fun isTemporaryPlaybackFailure(errorCode: Int, cause: Throwable?): Boolean {
+    val chain = generateSequence(cause) { it.cause }.take(16).toList()
     // Script audio wraps HTTP failures as NETWORK while retaining the HTTP cause.
-    if (generateSequence(cause) { it.cause }.take(16).any { it is HttpDataSource.InvalidResponseCodeException }) {
+    if (chain.any { it is HttpDataSource.InvalidResponseCodeException }) {
         return false
     }
     if (errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
         errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
     ) return true
-    // 余音：换源解析失败（PlaybackResolutionException）只有在「所有音源都是网络错误/超时」时才算临时故障。
-    // 原来只要有一个源超时（例如 QQ 未登录 → 网易云没这首 → GD 多段请求超时）就整轮重试 2 次，
-    // 一首放不了的歌要转圈 40 秒以上才跳过，用户看到的就是「超时」。
-    val chain = generateSequence(cause) { it.cause }.take(16).toList()
     if (chain.any { it is SourceRuntimeUnavailableException }) return true
-    chain.filterIsInstance<PlaybackResolutionException>().firstOrNull()?.let { resolution ->
-        val transient = setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)
-        return resolution.attempts.isNotEmpty() && resolution.attempts.all { it.error in transient }
+    val transient = setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)
+    // Retry a completed fallback chain only when every attempted source failed temporarily.
+    // Mixed resource and transport failures must not restart the whole resolution budget.
+    chain.filterIsInstance<PlaybackResolutionException>().firstOrNull { it.attempts.isNotEmpty() }?.let { resolution ->
+        return resolution.attempts.all { it.error in transient }
     }
-    return chain.any {
-        it is SourceRuntimeUnavailableException ||
-            it is SourceException && it.code in setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)
-    }
+    // Empty wrappers carry no attempt evidence, so retain their underlying transport failure.
+    return chain.any { it is SourceException && it.code in transient }
 }
 
 /** Recovers only Media3's confirmed loading or playback stalls, not generic runtime failures. */

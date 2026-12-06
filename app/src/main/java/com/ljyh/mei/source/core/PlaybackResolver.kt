@@ -2,6 +2,7 @@ package com.ljyh.mei.source.core
 
 import com.ljyh.mei.source.api.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,7 +42,7 @@ data class PendingSourceMatch(val origin: TrackRef, val instanceId: ProviderInst
 class PlaybackResolutionException(
     val attempts: List<ResolutionAttempt>,
     cause: SourceException? = null,
-) : SourceException(attempts.lastOrNull()?.error ?: SourceErrorCode.UNAVAILABLE,
+) : SourceException(cause?.code ?: attempts.lastOrNull()?.error ?: SourceErrorCode.UNAVAILABLE,
     outcomeUnknown = cause?.outcomeUnknown ?: false) {
     init { if (cause != null) initCause(cause) }
 }
@@ -52,6 +53,7 @@ class PlaybackResolver(
     private val settingsProvider: suspend () -> SourceSettings,
     private val attemptTimeoutMs: Long = 8_000,
     private val hedgeDelayMs: Long = 2_500,
+    private val attemptDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private companion object {
         /**
@@ -96,16 +98,26 @@ class PlaybackResolver(
     }
     fun dismissPendingMatch() { mutablePending.value = null }
 
+    /** A cache lookup and its resolution must use the same immutable policy inputs. */
+    internal suspend fun snapshotSettings(): SourceSettings = settingsProvider().let { settings ->
+        settings.copy(
+            fallbackOrder = settings.fallbackOrder.toList(),
+            disabledTrackFallbacks = settings.disabledTrackFallbacks.toSet(),
+            manualMatches = settings.manualMatches.toMap(),
+        )
+    }
+
     suspend fun resolve(
         track: Track,
         quality: String,
         excludedResources: Set<String> = emptySet(),
         allowAlternateVersion: Boolean = true,
+        settingsSnapshot: SourceSettings? = null,
         originalResolver: (suspend () -> AudioResource)? = null,
     ): PlaybackResolution {
         registry.awaitInitialized()
         val version = stateVersion.get()
-        val settings = settingsProvider().let { if (allowAlternateVersion) it else it.copy(allowAlternateVersions = false) }
+        val settings = (settingsSnapshot ?: snapshotSettings()).let { if (allowAlternateVersion) it else it.copy(allowAlternateVersions = false) }
         val generation = registry.providers.value.joinToString { "${it.instanceId.value}:${it.version}:${it.status}" }
         val requestKey = listOf(version.toString(), TrackRefCodec.encode(track.ref), quality, settings.toString(), generation, excludedResources.sorted().joinToString()).joinToString("|")
         val key = MessageDigest.getInstance("SHA-256").digest(requestKey.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -221,7 +233,7 @@ class PlaybackResolver(
             if (entries.isEmpty()) return null
             val parentContext = currentCoroutineContext()
             val raceJob = SupervisorJob()
-            val raceScope = CoroutineScope(parentContext.minusKey(Job).minusKey(ContinuationInterceptor) + Dispatchers.IO + raceJob)
+            val raceScope = CoroutineScope(parentContext.minusKey(Job).minusKey(ContinuationInterceptor) + attemptDispatcher + raceJob)
             val outcomes = Channel<AttemptOutcome>(Channel.UNLIMITED)
             var launched = 0
             var finished = 0
@@ -272,15 +284,12 @@ class PlaybackResolver(
             }
         }
 
-        val deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS
-        suspend fun budgeted(entries: List<Pair<MusicProvider, Boolean>>): PlaybackResolution? {
-            val left = deadline - System.currentTimeMillis()
-            if (left <= 0) return null
-            return withTimeoutOrNull(left) { race(entries) }.also { if (it == null && System.currentTimeMillis() >= deadline && lastFailure == null) lastFailure = SourceException(SourceErrorCode.TIMEOUT) }
-        }
-        budgeted(originalProviders.map { it to false })?.let { return it }
-        if (originalUnavailable) budgeted(alternateProviders.map { it to true })?.let { return it }
-        throw PlaybackResolutionException(synchronized(attempts) { attempts.toList() }, lastFailure)
+        // Both matching passes share one coroutine-clock budget, including all hedges.
+        return withTimeoutOrNull(TOTAL_BUDGET_MS) {
+            race(originalProviders.map { it to false })?.let { return@withTimeoutOrNull it }
+            if (originalUnavailable) race(alternateProviders.map { it to true })?.let { return@withTimeoutOrNull it }
+            throw PlaybackResolutionException(synchronized(attempts) { attempts.toList() }, lastFailure)
+        } ?: throw PlaybackResolutionException(synchronized(attempts) { attempts.toList() }, SourceException(SourceErrorCode.TIMEOUT))
     }
 
     private suspend fun matchAlternate(origin: Track, catalog: CatalogCapability, providerId: String): Track? {

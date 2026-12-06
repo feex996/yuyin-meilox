@@ -2,7 +2,6 @@ package com.ljyh.mei.ui.screen.main.recommend
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import android.os.Build
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -130,6 +129,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
+import androidx.media3.common.Player
+import com.ljyh.mei.ui.component.utils.LifecycleStartedEffect
+import com.ljyh.mei.ui.component.utils.rememberLifecycleStarted
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val RecommendBaseColor = Color(0xFF111114)
 
@@ -144,6 +165,23 @@ fun RecommendFeedScreen(viewModel: RecommendFeedViewModel = hiltViewModel()) {
     val player = LocalPlayerConnection.current
     val nav = LocalNavController.current
     val isCurrent = nav.currentRoute == Screen.Recommend.route
+    val lifecycleStarted by rememberLifecycleStarted()
+    val pageActive = isCurrent && lifecycleStarted
+    var showRecent by rememberSaveable(state.providerId, state.batch) { mutableStateOf(false) }
+    var connectionTimedOut by remember(player, state.tracks.isNotEmpty()) { mutableStateOf(false) }
+    LifecycleStartedEffect(player, state.tracks.isNotEmpty(), isCurrent) {
+        if (player == null && state.tracks.isNotEmpty() && isCurrent) {
+            delay(8_000)
+            connectionTimedOut = true
+        }
+    }
+    val contentState = recommendContentState(
+        hasTracks = state.tracks.isNotEmpty(),
+        loading = state.loading,
+        failed = state.failed,
+        playerReady = player != null,
+        connectionTimedOut = connectionTimedOut,
+    )
     val setPageAppearance = LocalPageAppearance.current
     val appearanceOwner = remember { Any() }
     DisposableEffect(setPageAppearance, appearanceOwner) {
@@ -195,12 +233,17 @@ fun RecommendFeedScreen(viewModel: RecommendFeedViewModel = hiltViewModel()) {
                     .background(RecommendBaseColor)
                     .leftEdgeSwipeToOpen(enabled = isCurrent && !drawerOpening, rtl = rtl, onOpen = openDrawer),
             ) {
-                when {
-                    state.tracks.isNotEmpty() && player != null -> key(state.providerId, state.batch) {
-                        RecommendPager(state, player, viewModel, isCurrent)
+                when (contentState) {
+                    RecommendContentState.Feed -> key(state.providerId, state.batch) {
+                        RecommendPager(state, requireNotNull(player), viewModel, pageActive && !showRecent)
                     }
-                    state.loading || state.tracks.isNotEmpty() -> RecommendLoading()
-                    else -> RecommendFailed(onRetry = viewModel::retry)
+                    else -> RecommendStatus(
+                        state = contentState,
+                        onRetry = viewModel::retry,
+                        onSettings = { navigation?.openTab?.invoke(Index.Settings) },
+                        onExplore = { navigation?.openTab?.invoke(Index.FindMusic) },
+                        onSearch = { navigation?.openSearch?.invoke() },
+                    )
                 }
                 if (isCurrent && !drawerOpening) {
                     // 左边缘让出系统返回手势的一段（Android 每侧最多 200dp），保证右滑能打开抽屉。
@@ -213,11 +256,43 @@ fun RecommendFeedScreen(viewModel: RecommendFeedViewModel = hiltViewModel()) {
                     )
                 }
                 RecommendTopBar(
+                    personalized = state.personalized,
+                    recentCount = state.recentFavorites.size,
+                    shuffleEnabled = !state.loading,
                     onMenu = openDrawer,
+                    onRecent = { showRecent = true },
                     onShuffle = viewModel::shuffleNew,
                     onSearch = { navigation?.openSearch?.invoke() },
                 )
             }
+        }
+        if (showRecent && state.recentFavorites.isNotEmpty()) {
+            val openFullPlayer = LocalOpenFullPlayer.current
+            val recentTitle = stringResource(R.string.yuyin_recommend_recent)
+            val recent = remember(state.recentFavorites) { state.recentFavorites.map { it.toMediaMetadata() } }
+            RecentFavoritesSheet(
+                tracks = recent,
+                playerReady = player != null,
+                onDismiss = { showRecent = false },
+                onSelect = { index ->
+                    player?.let { connection ->
+                        showRecent = false
+                        connection.playQueue(
+                            ListQueue(
+                                "recommend-recent:${state.providerId}", recentTitle,
+                                recent.map { it.mediaId to it.toMediaItem() }, startIndex = index,
+                            ),
+                            shuffle = false,
+                        )
+                        scope.launch {
+                            withTimeoutOrNull(1_500) {
+                                connection.mediaMetadata.first { it?.mediaId == recent[index].mediaId }
+                            }
+                            if (nav.currentRoute == Screen.Recommend.route) openFullPlayer()
+                        }
+                    }
+                },
+            )
         }
     }
 }
@@ -262,36 +337,74 @@ private fun Modifier.leftEdgeSwipeToOpen(enabled: Boolean, rtl: Boolean, onOpen:
     }
 
 @Composable
-private fun RecommendTopBar(onMenu: () -> Unit, onShuffle: () -> Unit, onSearch: () -> Unit) {
+private fun RecommendTopBar(
+    personalized: Boolean,
+    recentCount: Int,
+    shuffleEnabled: Boolean,
+    onMenu: () -> Unit,
+    onRecent: () -> Unit,
+    onShuffle: () -> Unit,
+    onSearch: () -> Unit,
+) {
+    val recentDescription = stringResource(R.string.yuyin_recommend_recent_description, recentCount)
     Row(
-        Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         RoundButton(
-            size = 40.dp,
-            background = Color.Black.copy(alpha = 0.28f),
+            size = 48.dp,
+            background = Color.Black.copy(alpha = 0.22f),
             description = stringResource(R.string.recommend_open_menu),
             onClick = onMenu,
         ) {
             SfIcon("line.3.horizontal", contentDescription = null, size = 18.dp, tint = Color.White.copy(alpha = 0.92f))
         }
-        Spacer(Modifier.weight(1f))
-        // 余音：「换一批」——换一组随机关键词重新生成推荐流。
+        Column(
+            Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                .then(
+                    if (recentCount > 0) Modifier.clickable(role = Role.Button, onClick = onRecent)
+                        .semantics(mergeDescendants = true) { contentDescription = recentDescription }
+                    else Modifier,
+                )
+                .padding(horizontal = 8.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                stringResource(R.string.recommend_queue_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                stringResource(
+                    when {
+                        recentCount > 0 -> R.string.yuyin_recommend_recent_entry
+                        personalized -> R.string.yuyin_recommend_personal_subtitle
+                        else -> R.string.yuyin_recommend_subtitle
+                    },
+                ),
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = Color.White.copy(alpha = 0.65f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         RoundButton(
-            size = 40.dp,
-            background = Color.Black.copy(alpha = 0.28f),
+            size = 48.dp,
+            background = Color.Black.copy(alpha = 0.22f),
             description = stringResource(R.string.recommend_shuffle),
+            enabled = shuffleEnabled,
             onClick = onShuffle,
         ) {
-            SfIcon("shuffle", contentDescription = null, size = 18.dp, tint = Color.White.copy(alpha = 0.92f))
+            SfIcon("shuffle", contentDescription = null, size = 18.dp, tint = Color.White.copy(alpha = if (shuffleEnabled) 0.92f else 0.4f))
         }
-        Spacer(Modifier.width(12.dp))
         RoundButton(
-            size = 40.dp,
-            background = Color.Black.copy(alpha = 0.28f),
+            size = 48.dp,
+            background = Color.Black.copy(alpha = 0.22f),
             description = stringResource(R.string.recommend_search),
             onClick = onSearch,
         ) {
@@ -395,7 +508,19 @@ private fun RecommendPager(
     val metadata = remember(tracks) { tracks.map { it.toMediaMetadata() } }
     val currentMetadata = rememberUpdatedState(metadata)
     val pagerState = rememberPagerState(pageCount = { currentMetadata.value.size })
-    val queueId = "recommend-feed:${state.providerId}"
+    val queueId = "recommend-feed:${state.providerId}:${state.batch}"
+    val submittedIds = remember(player, queueId) { mutableStateOf<List<String>>(emptyList()) }
+    val queueWindows by player.queueWindows.collectAsStateWithLifecycle()
+    LaunchedEffect(metadata, queueWindows, isCurrent) {
+        if (!isCurrent || player.queueTitle.value != queueTitle) return@LaunchedEffect
+        val start = recommendQueueAppendStart(
+            submittedIds.value,
+            player.player.mediaItems.map { it.mediaId },
+            metadata.map { it.mediaId },
+        ) ?: return@LaunchedEffect
+        submittedIds.value = metadata.map { it.mediaId }
+        player.addToQueue(metadata.drop(start).map { it.toMediaItem() })
+    }
 
     // 当前推荐队列里已有这首就直接跳过去，否则用已加载的整串歌曲重建队列（顺序播放，便于自动跟随翻页）。
     val playAt: (Int) -> Unit = remember(player, queueTitle, queueId) {
@@ -410,6 +535,7 @@ private fun RecommendPager(
                     player.player.seekTo(index, 0L)
                     player.player.playWhenReady = true
                 } else {
+                    submittedIds.value = list.map { it.mediaId }
                     player.playQueue(
                         ListQueue(queueId, queueTitle, list.map { it.mediaId to it.toMediaItem() }, startIndex = page),
                         shuffle = false,
@@ -420,15 +546,16 @@ private fun RecommendPager(
     }
 
     // 接近末尾时加载更多。
-    LaunchedEffect(pagerState, viewModel) {
+    LifecycleStartedEffect(pagerState, viewModel, isCurrent) {
+        if (!isCurrent) return@LifecycleStartedEffect
         snapshotFlow { pagerState.currentPage to pagerState.pageCount }.collect { (page, count) ->
             if (count > 0 && page >= count - 3) viewModel.loadMore()
         }
     }
 
     // 进入页面 / 翻页停稳后自动播放当前页。进入时若正在播放别的歌曲则不打断，点播放键再切。
-    LaunchedEffect(isCurrent, player, playAt) {
-        if (!isCurrent) return@LaunchedEffect
+    LifecycleStartedEffect(isCurrent, player, playAt) {
+        if (!isCurrent) return@LifecycleStartedEffect
         player.service.awaitPlaybackRestore()
         var entering = true
         snapshotFlow { pagerState.settledPage }.collect { page ->
@@ -456,7 +583,8 @@ private fun RecommendPager(
     }
 
     // 一首播完自动进入下一首时，页面跟着翻到下一页。
-    LaunchedEffect(player, pagerState) {
+    LifecycleStartedEffect(player, pagerState, isCurrent) {
+        if (!isCurrent) return@LifecycleStartedEffect
         var previousId: String? = null
         player.mediaMetadata.collect { current ->
             val id = current?.mediaId
@@ -474,13 +602,21 @@ private fun RecommendPager(
 
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val playingMetadata by player.mediaMetadata.collectAsStateWithLifecycle()
+    val playbackState by player.playbackState.collectAsStateWithLifecycle()
+    val playbackError by player.error.collectAsStateWithLifecycle()
+    val currentActive = rememberUpdatedState(isCurrent)
+    val nextLabel = stringResource(R.string.widget_next)
+    val previousLabel = stringResource(R.string.widget_previous)
+    val defaultReason = if (state.personalized && state.profileTrackCount > 0) {
+        stringResource(R.string.yuyin_recommend_profile, state.profileTrackCount)
+    } else stringResource(R.string.yuyin_recommend_reason)
     val playerViewModel: PlayerViewModel = hiltViewModel(key = "recommend-feed-like")
     val like by playerViewModel.like.collectAsStateWithLifecycle()
     val canLike by playerViewModel.canLike.collectAsStateWithLifecycle()
     val settledPage = pagerState.settledPage
     val settledItem = metadata.getOrNull(settledPage)
-    LaunchedEffect(settledItem) {
-        if (settledItem != null) {
+    LaunchedEffect(settledItem, isCurrent) {
+        if (settledItem != null && isCurrent) {
             playerViewModel.mediaMetadata = settledItem
             playerViewModel.getLike(settledItem)
         }
@@ -496,7 +632,18 @@ private fun RecommendPager(
         RecommendBackdrop(settledItem?.coverUrl.orEmpty(), coverSeed, coverTintEnabled)
         VerticalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().semantics {
+                customActions = buildList {
+                    if (pagerState.settledPage > 0) add(CustomAccessibilityAction(previousLabel) {
+                        scope.launch { pagerState.animateScrollToPage(pagerState.settledPage - 1) }
+                        true
+                    })
+                    if (pagerState.settledPage < pagerState.pageCount - 1) add(CustomAccessibilityAction(nextLabel) {
+                        scope.launch { pagerState.animateScrollToPage(pagerState.settledPage + 1) }
+                        true
+                    })
+                }
+            },
             beyondViewportPageCount = 1,
             key = { index -> currentMetadata.value.getOrNull(index)?.mediaId ?: "page-$index" },
         ) { page ->
@@ -507,6 +654,13 @@ private fun RecommendPager(
                 RecommendPage(
                     item = item,
                     playing = ownsPlayback && isPlaying,
+                    buffering = ownsPlayback && isPlaying && playbackState == Player.STATE_BUFFERING,
+                    playbackFailed = ownsPlayback && playbackError != null,
+                    reason = state.reasons[tracks[page].ref] ?: defaultReason,
+                    page = page,
+                    count = tracks.size,
+                    tailState = recommendTailState(page, tracks.size, state.loadingMore, state.failed, state.exhausted),
+                    onDiscoverMore = { if (state.exhausted) viewModel.shuffleNew() else viewModel.loadMore() },
                     liked = active && (like as? Resource.Success)?.data == true,
                     canLike = active && canLike,
                     bottomPadding = bottomPadding,
@@ -514,13 +668,19 @@ private fun RecommendPager(
                         if (player.player.currentMediaItem?.mediaId == item.mediaId) openFullPlayer()
                         else scope.launch {
                             playAt(page)
-                            delay(350)
-                            openFullPlayer()
+                            withTimeoutOrNull(1_500) {
+                                player.mediaMetadata.first { it?.mediaId == item.mediaId }
+                            }
+                            if (currentActive.value && pagerState.settledPage == page) openFullPlayer()
                         }
                     },
                     onPlayPause = {
-                        if (player.player.currentMediaItem?.mediaId == item.mediaId) player.player.togglePlayPause()
-                        else playAt(page)
+                        if (player.player.currentMediaItem?.mediaId == item.mediaId) {
+                            if (playbackError != null) {
+                                player.player.prepare()
+                                player.player.playWhenReady = true
+                            } else player.player.togglePlayPause()
+                        } else playAt(page)
                     },
                     onLike = { if (active) playerViewModel.like(item) },
                     onAddToQueue = {
@@ -528,7 +688,7 @@ private fun RecommendPager(
                         Toast.makeText(context, addedMessage, Toast.LENGTH_SHORT).show()
                     },
                     onMore = { bounds -> tracks.getOrNull(page)?.let { selection = it to bounds } },
-                    progressPlayer = if (active && ownsPlayback) player else null,
+                    progressPlayer = if (isCurrent && active && ownsPlayback) player else null,
                     accent = accent,
                 )
             }
@@ -543,6 +703,13 @@ private class BoundsHolder { var rect: Rect = Rect.Zero }
 private fun RecommendPage(
     item: MediaMetadata,
     playing: Boolean,
+    buffering: Boolean,
+    playbackFailed: Boolean,
+    reason: String,
+    page: Int,
+    count: Int,
+    tailState: RecommendTailState,
+    onDiscoverMore: () -> Unit,
     liked: Boolean,
     canLike: Boolean,
     bottomPadding: Dp,
@@ -554,117 +721,234 @@ private fun RecommendPage(
     progressPlayer: PlayerConnection?,
     accent: Color?,
 ) {
-    val context = LocalContext.current
-    val cover = remember(item.coverUrl) {
-        ImageRequest.Builder(context).data(item.coverUrl.ifBlank { null }).size(720).build()
-    }
     val moreBounds = remember { BoundsHolder() }
     val artists = remember(item) { item.artists.joinToString(" / ") { it.name } }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(start = 28.dp, end = 28.dp, top = 64.dp, bottom = bottomPadding + 12.dp),
-    ) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val side = if (maxWidth < maxHeight) maxWidth else maxHeight
-            val coverInteraction = remember { MutableInteractionSource() }
-            AsyncImage(
-                model = cover,
-                contentDescription = stringResource(R.string.recommend_open_player),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(side)
-                    .pressScale(coverInteraction, 0.97f)
-                    .clip(ContinuousRoundedRectangle(18.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .clickable(interactionSource = coverInteraction, indication = null, onClick = onCover),
-            )
-        }
-        Spacer(Modifier.height(22.dp))
-        // 余音：Spotify 式字体层级——大号粗体标题、略收字距，副标题弱化为次要信息。
-        Text(
-            text = item.title,
-            color = Color.White,
-            fontSize = 24.sp,
-            lineHeight = 30.sp,
-            letterSpacing = (-0.3).sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+    val likeState = stringResource(if (liked) R.string.yuyin_recommend_liked else R.string.yuyin_recommend_not_liked)
+    val coverDescription = stringResource(R.string.yuyin_recommend_cover_action, item.title)
+    val preparingDescription = stringResource(R.string.yuyin_recommend_playback_loading)
+    val fontScale = LocalDensity.current.fontScale
+    val artwork: @Composable (Modifier) -> Unit = { modifier ->
+        val interaction = remember { MutableInteractionSource() }
+        val shape = ContinuousRoundedRectangle(18.dp)
+        RecommendArtwork(
+            url = item.coverUrl,
+            modifier = modifier.pressScale(interaction, 0.97f)
+                .shadow(18.dp, shape, clip = false)
+                .clip(shape)
+                .border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
+                .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onCover)
+                .semantics { contentDescription = coverDescription },
         )
-        if (artists.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
+    }
+    val information: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SfIcon("sparkles", contentDescription = null, size = 12.dp, tint = Color.White.copy(alpha = 0.68f))
             Text(
-                text = artists,
-                color = Color.White.copy(alpha = 0.66f),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.68f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = item.title.ifBlank { stringResource(R.string.unknown_song) },
+            color = Color.White,
+            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp, lineHeight = 30.sp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = artists.ifBlank { stringResource(R.string.unknown_artist) },
+            color = Color.White.copy(alpha = 0.68f),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (playbackFailed) {
+            Text(
+                stringResource(R.string.yuyin_recommend_playback_failed),
+                color = Color.White.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onPlayPause)
+                    .padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        } else Spacer(Modifier.height(18.dp))
+        if (progressPlayer != null) {
+            RecommendProgress(progressPlayer, item.mediaId, accent ?: Color.White.copy(alpha = 0.9f))
+        } else {
+            Box(Modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.15f), CircleShape))
+        }
         Spacer(Modifier.height(16.dp))
-        if (progressPlayer != null) RecommendProgress(progressPlayer, accent ?: Color.White.copy(alpha = 0.9f)) else Spacer(Modifier.fillMaxWidth().height(3.dp))
-        Spacer(Modifier.height(16.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoundButton(
-                size = 48.dp,
-                background = Color.White.copy(alpha = 0.12f),
-                description = stringResource(R.string.recommend_like),
-                enabled = canLike,
-                onClick = onLike,
-            ) {
-                SfIcon(
-                    if (liked) "heart.fill" else "heart",
-                    contentDescription = null,
-                    size = 20.dp,
-                    tint = if (liked) Color(0xFFFF4D6D) else Color.White.copy(alpha = if (canLike) 0.9f else 0.4f),
-                )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val narrow = maxWidth < 272.dp
+            val likeButton: @Composable () -> Unit = {
+                RoundButton(
+                    size = 48.dp,
+                    background = Color.White.copy(alpha = 0.10f),
+                    description = stringResource(if (liked) R.string.widget_remove_favorite else R.string.widget_add_favorite),
+                    enabled = canLike,
+                    onClick = onLike,
+                    modifier = Modifier.semantics { stateDescription = likeState },
+                ) {
+                    SfIcon(
+                        if (liked) "heart.fill" else "heart", contentDescription = null, size = 20.dp,
+                        tint = if (liked) Color(0xFFFF4D6D) else Color.White.copy(alpha = if (canLike) 0.9f else 0.4f),
+                    )
+                }
             }
-            RoundButton(
-                size = 48.dp,
-                background = Color.White.copy(alpha = 0.12f),
-                description = stringResource(R.string.recommend_add_to_queue),
-                onClick = onAddToQueue,
-            ) {
-                SfIcon("text.badge.plus", contentDescription = null, size = 20.dp, tint = Color.White.copy(alpha = 0.9f))
+            val queueButton: @Composable () -> Unit = {
+                RoundButton(48.dp, Color.White.copy(alpha = 0.10f), stringResource(R.string.recommend_add_to_queue), onAddToQueue) {
+                    SfIcon("text.badge.plus", contentDescription = null, size = 20.dp, tint = Color.White.copy(alpha = 0.9f))
+                }
             }
-            RoundButton(
-                size = 64.dp,
-                background = Color.White,
-                description = stringResource(if (playing) R.string.recommend_pause else R.string.recommend_play),
-                onClick = onPlayPause,
-            ) {
-                SfIcon(
-                    if (playing) "pause.fill" else "play.fill",
-                    contentDescription = null,
-                    size = 24.dp,
-                    tint = RecommendBaseColor,
-                )
+            val fullPlayerButton: @Composable () -> Unit = {
+                RoundButton(48.dp, Color.White.copy(alpha = 0.10f), stringResource(R.string.recommend_open_player), onCover) {
+                    SfIcon("music.note.list", contentDescription = null, size = 20.dp, tint = Color.White.copy(alpha = 0.9f))
+                }
             }
-            RoundButton(
-                size = 48.dp,
-                background = Color.White.copy(alpha = 0.12f),
-                description = stringResource(R.string.recommend_open_player),
-                onClick = onCover,
-            ) {
-                SfIcon("music.note.list", contentDescription = null, size = 20.dp, tint = Color.White.copy(alpha = 0.9f))
-            }
-            RoundButton(
-                size = 48.dp,
-                background = Color.White.copy(alpha = 0.12f),
-                description = stringResource(R.string.recommend_more),
-                onClick = { onMore(moreBounds.rect) },
-                modifier = Modifier.onGloballyPositioned { moreBounds.rect = it.boundsInWindow() },
-            ) {
-                SfIcon("ellipsis", contentDescription = null, size = 20.dp, tint = Color.White.copy(alpha = 0.9f))
+            Column {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    likeButton()
+                    if (!narrow) queueButton()
+                    RoundButton(
+                        size = 64.dp,
+                        background = Color.White,
+                        description = stringResource(
+                            if (playbackFailed) R.string.recommend_retry else if (playing) R.string.recommend_pause else R.string.recommend_play,
+                        ),
+                        onClick = onPlayPause,
+                        modifier = Modifier.semantics { if (buffering) stateDescription = preparingDescription },
+                    ) {
+                        if (buffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(26.dp), color = RecommendBaseColor, strokeWidth = 2.dp,
+                            )
+                        } else {
+                            SfIcon(
+                                if (playing && !playbackFailed) "pause.fill" else "play.fill",
+                                contentDescription = null, size = 24.dp, tint = RecommendBaseColor,
+                            )
+                        }
+                    }
+                    if (!narrow) fullPlayerButton()
+                    RoundButton(
+                        size = 48.dp,
+                        background = Color.White.copy(alpha = 0.10f),
+                        description = stringResource(R.string.recommend_more),
+                        onClick = { onMore(moreBounds.rect) },
+                        modifier = Modifier.onGloballyPositioned { moreBounds.rect = it.boundsInWindow() },
+                    ) {
+                        SfIcon("ellipsis", contentDescription = null, size = 20.dp, tint = Color.White.copy(alpha = 0.9f))
+                    }
+                }
+                if (narrow) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        queueButton()
+                        fullPlayerButton()
+                    }
+                }
             }
         }
+        RecommendFeedFooter(page, count, tailState, onDiscoverMore)
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().statusBarsPadding()
+            .padding(start = 24.dp, end = 24.dp, top = 72.dp, bottom = bottomPadding + 4.dp),
+    ) {
+        val landscape = maxWidth >= 540.dp && maxWidth > maxHeight
+        val compact = maxHeight < 480.dp || fontScale > 1.3f
+        if (landscape) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
+                val side = minOf(maxWidth * 0.38f, maxHeight).coerceAtLeast(0.dp)
+                artwork(Modifier.size(side))
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { information() }
+            }
+        } else if (compact) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                artwork(Modifier.size(minOf(maxWidth * 0.58f, 200.dp)))
+                Spacer(Modifier.height(20.dp))
+                Column(Modifier.fillMaxWidth()) { information() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    artwork(Modifier.size(minOf(maxWidth, maxHeight).coerceAtLeast(0.dp)))
+                }
+                Spacer(Modifier.height(24.dp))
+                information()
+            }
+        }
+    }
+}
+
+/** The image loader resolves the displayed size; a failed cover keeps the same stable frame. */
+@Composable
+private fun RecommendArtwork(url: String, modifier: Modifier = Modifier) {
+    var hasArtwork by remember(url) { mutableStateOf(false) }
+    Box(modifier.background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+        if (!hasArtwork) {
+            SfIcon(SfSymbol.MusicNote, contentDescription = null, size = 32.dp, tint = Color.White.copy(alpha = 0.32f))
+        }
+        AsyncImage(
+            model = url.takeIf { it.isNotBlank() },
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+            onLoading = { hasArtwork = false },
+            onSuccess = { hasArtwork = true },
+            onError = { hasArtwork = false },
+        )
+    }
+}
+
+@Composable
+private fun RecommendFeedFooter(page: Int, count: Int, state: RecommendTailState, onAction: () -> Unit) {
+    val actionable = state == RecommendTailState.Retry || state == RecommendTailState.End || state == RecommendTailState.More
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(if (actionable) Modifier.clickable(role = Role.Button, onClick = onAction) else Modifier)
+            .semantics { if (state != RecommendTailState.Swipe) liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.yuyin_recommend_position, page + 1, count),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.5f),
+            maxLines = 1,
+        )
+        Spacer(Modifier.weight(1f))
+        if (state == RecommendTailState.Loading) {
+            CircularProgressIndicator(Modifier.size(12.dp), color = Color.White.copy(alpha = 0.65f), strokeWidth = 1.5.dp)
+        }
+        Text(
+            stringResource(
+                when (state) {
+                    RecommendTailState.Swipe -> R.string.yuyin_recommend_swipe
+                    RecommendTailState.Loading -> R.string.yuyin_recommend_more_loading
+                    RecommendTailState.Retry -> R.string.yuyin_recommend_more_failed
+                    RecommendTailState.End -> R.string.yuyin_recommend_end
+                    RecommendTailState.More -> R.string.yuyin_recommend_load_more
+                },
+            ),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = if (actionable) 0.8f else 0.5f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(3f, fill = false),
+        )
     }
 }
 
@@ -708,14 +992,13 @@ private fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: 
     }
 }
 
-/** 进度只在绘制阶段读取，每 0.5 秒更新一次，不触发重组。 */
+/** Poll only while the visible page is started; position changes are read during drawing. */
 @Composable
-private fun RecommendProgress(player: PlayerConnection, fill: Color) {
-    val progress = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(player) {
+private fun RecommendProgress(player: PlayerConnection, mediaId: String, fill: Color) {
+    val progress = remember(mediaId) { mutableFloatStateOf(0f) }
+    LifecycleStartedEffect(player, mediaId) {
         while (isActive) {
-            val duration = player.player.duration
-            progress.floatValue = if (duration > 0) (player.player.currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            progress.floatValue = recommendProgressFraction(player.player.currentPosition, player.player.duration)
             delay(500)
         }
     }
@@ -734,12 +1017,11 @@ private fun RecommendProgress(player: PlayerConnection, fill: Color) {
 /**
  * 背景只在翻页停稳后换一次。
  * 余音：封面取色开启时用封面主色生成柔和渐变（顶部封面色 → 底部近黑，封面位置一圈淡淡弥散光），
- * 不再做全屏模糊——更省 GPU，且 Android 12 以下（不支持 blur）也不会出现放大的马赛克底图。
- * 关闭或还没取到色时用原来的模糊封面背景。
+ * 等待取色时也保持中性渐变，不额外加载全屏模糊封面；仅用户关闭取色时使用模糊背景。
  */
 @Composable
 private fun RecommendBackdrop(url: String, seed: Color?, coverTint: Boolean) {
-    if (coverTint && (seed != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) {
+    if (coverTint) {
         RecommendColorBackdrop(seed)
         return
     }
@@ -798,40 +1080,145 @@ private fun RecommendColorBackdrop(seed: Color?) {
 }
 
 @Composable
-private fun RecommendLoading() {
+private fun RecommendStatus(
+    state: RecommendContentState,
+    onRetry: () -> Unit,
+    onSettings: () -> Unit,
+    onExplore: () -> Unit,
+    onSearch: () -> Unit,
+) {
+    val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
+    val loading = state == RecommendContentState.Loading || state == RecommendContentState.Connecting
     Column(
-        Modifier.fillMaxSize().statusBarsPadding(),
+        Modifier.fillMaxSize().statusBarsPadding().padding(top = 80.dp, bottom = bottom + 16.dp)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 32.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.height(14.dp))
-        Text(stringResource(R.string.recommend_loading), color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
+        Box(
+            Modifier.size(80.dp).background(Color.White.copy(alpha = 0.06f), ContinuousRoundedRectangle(22.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loading) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+            else SfIcon(
+                if (state == RecommendContentState.Failed) "wifi.exclamationmark" else "music.note",
+                contentDescription = null, size = 30.dp, tint = Color.White.copy(alpha = 0.7f),
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            stringResource(
+                when (state) {
+                    RecommendContentState.Loading -> R.string.recommend_loading
+                    RecommendContentState.Connecting -> R.string.yuyin_recommend_connecting_title
+                    RecommendContentState.PlayerUnavailable -> R.string.yuyin_recommend_player_unavailable_title
+                    RecommendContentState.Failed -> R.string.yuyin_recommend_failed_title
+                    else -> R.string.yuyin_recommend_empty_title
+                },
+            ),
+            style = MaterialTheme.typography.titleLarge, color = Color.White, textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        if (state != RecommendContentState.Loading) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                stringResource(
+                    when (state) {
+                        RecommendContentState.Connecting -> R.string.yuyin_recommend_connecting_body
+                        RecommendContentState.PlayerUnavailable -> R.string.yuyin_recommend_player_unavailable_body
+                        RecommendContentState.Failed -> R.string.recommend_failed
+                        else -> R.string.yuyin_recommend_empty_body
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.65f), textAlign = TextAlign.Center,
+            )
+        }
+        if (!loading) {
+            Spacer(Modifier.height(24.dp))
+            RecommendTextButton(
+                text = stringResource(
+                    when (state) {
+                        RecommendContentState.Failed -> R.string.recommend_retry
+                        RecommendContentState.PlayerUnavailable -> R.string.yuyin_recommend_explore
+                        else -> R.string.recommend_search
+                    },
+                ),
+                onClick = when (state) {
+                    RecommendContentState.Failed -> onRetry
+                    RecommendContentState.PlayerUnavailable -> onExplore
+                    else -> onSearch
+                },
+            )
+            Spacer(Modifier.height(6.dp))
+            RecommendTextButton(stringResource(R.string.yuyin_recommend_source_settings), onSettings, prominent = false)
+        }
     }
 }
 
 @Composable
-private fun RecommendFailed(onRetry: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 36.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun RecommendTextButton(text: String, onClick: () -> Unit, prominent: Boolean = true) {
+    Box(
+        Modifier.heightIn(min = 48.dp).widthIn(min = 144.dp).clip(CircleShape)
+            .background(if (prominent) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 24.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = if (prominent) 1f else 0.65f))
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun RecentFavoritesSheet(
+    tracks: List<MediaMetadata>,
+    playerReady: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF1C1C1E),
+        contentColor = Color.White,
     ) {
         Text(
-            stringResource(R.string.recommend_failed),
-            color = Color.White.copy(alpha = 0.8f),
-            fontSize = 15.sp,
-            textAlign = TextAlign.Center,
+            stringResource(R.string.yuyin_recommend_recent),
+            style = MaterialTheme.typography.headlineSmall,
+            color = Color.White,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp).semantics { heading() },
         )
-        Spacer(Modifier.height(18.dp))
-        Box(
-            Modifier
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.15f))
-                .clickable(role = Role.Button, onClick = onRetry)
-                .padding(horizontal = 26.dp, vertical = 10.dp),
-        ) {
-            Text(stringResource(R.string.recommend_retry), color = Color.White, fontSize = 15.sp)
+        Text(
+            stringResource(if (playerReady) R.string.yuyin_recommend_recent_hint else R.string.yuyin_recommend_connecting_body),
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.6f),
+            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp),
+        )
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+            itemsIndexed(tracks, key = { _, item -> item.mediaId }) { index, item ->
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = playerReady, role = Role.Button, onClick = { onSelect(index) })
+                        .padding(horizontal = 24.dp, vertical = 10.dp).semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    RecommendArtwork(item.coverUrl, Modifier.size(52.dp).clip(ContinuousRoundedRectangle(8.dp)))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.title.ifBlank { stringResource(R.string.unknown_song) },
+                            style = MaterialTheme.typography.bodyMedium, color = Color.White,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            item.artists.joinToString(" / ") { it.name }.ifBlank { stringResource(R.string.unknown_artist) },
+                            style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    SfIcon("play.fill", contentDescription = null, size = 14.dp, tint = Color.White.copy(alpha = if (playerReady) 0.7f else 0.3f))
+                }
+            }
         }
+        Spacer(Modifier.height(16.dp))
     }
 }

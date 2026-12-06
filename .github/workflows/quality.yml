@@ -39,25 +39,40 @@ jobs:
         run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: current
+          gradle-version: '9.6.0'
           cache-read-only: false
       - name: Test bundled playback recovery
         run: node --test scripts/test-netease-playback.cjs
-      - name: Run unit tests and compile review APK
+      - name: Run Android unit tests
         run: >-
-          gradle :app:testDebugUnitTest :app:assembleDebug
+          gradle :app:testDebugUnitTest
           -Pglasmio.source=true
           -Pmei.applicationId=com.feex996.yuyin.review
           -Pmei.buildCommitSha=${{ github.sha }}
           --stacktrace
+      - name: Compile review APK
+        if: ${{ !cancelled() }}
+        run: >-
+          gradle :app:assembleDebug
+          -Pglasmio.source=true
+          -Pmei.applicationId=com.feex996.yuyin.review
+          -Pmei.buildCommitSha=${{ github.sha }}
+          --stacktrace
+      - name: Verify generated Room schemas
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code -- app/schemas
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: yuyin-test-reports
-          path: app/build/reports/tests/
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+            app/schemas/
           if-no-files-found: ignore
       - name: Upload review APK
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: yuyin-review-apk

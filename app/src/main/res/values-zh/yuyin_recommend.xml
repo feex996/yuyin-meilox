@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="yuyin_recommend_subtitle">发现下一首心动</string>
+    <string name="yuyin_recommend_personal_subtitle">循着你最近的听歌口味</string>
+    <string name="yuyin_recommend_recent">近期爱听</string>
+    <string name="yuyin_recommend_recent_entry">近期爱听 ›</string>
+    <string name="yuyin_recommend_recent_description">查看 %1$d 首近期爱听</string>
+    <string name="yuyin_recommend_recent_hint">把最近反复听的旋律，留在手边。</string>
+    <string name="yuyin_recommend_reason">为你挑选</string>
+    <string name="yuyin_recommend_profile">来自最近爱听的 %1$d 首歌</string>
+    <string name="yuyin_recommend_position">第 %1$d / %2$d 首</string>
+    <string name="yuyin_recommend_swipe">上滑，发现下一首</string>
+    <string name="yuyin_recommend_more_loading">继续为你挑选…</string>
+    <string name="yuyin_recommend_more_failed">暂时没能加载 · 点此重试</string>
+    <string name="yuyin_recommend_end">这一批先听到这里 · 换一批</string>
+    <string name="yuyin_recommend_load_more">继续发现</string>
+    <string name="yuyin_recommend_empty_title">这里暂时有点安静</string>
+    <string name="yuyin_recommend_empty_body">当前音源还没有可用推荐。换个音源，或去搜索喜欢的音乐吧。</string>
+    <string name="yuyin_recommend_failed_title">好音乐，稍后再见</string>
+    <string name="yuyin_recommend_connecting_title">准备好，听点喜欢的</string>
+    <string name="yuyin_recommend_connecting_body">推荐已经备好，正在连接播放器…</string>
+    <string name="yuyin_recommend_player_unavailable_title">播放器还需要一点时间</string>
+    <string name="yuyin_recommend_player_unavailable_body">已为你保留推荐。连接恢复后会自动显示，也可以先去发现音乐。</string>
+    <string name="yuyin_recommend_source_settings">选择音乐来源</string>
+    <string name="yuyin_recommend_explore">去发现音乐</string>
+    <string name="yuyin_recommend_cover_action">打开《%1$s》的播放页</string>
+    <string name="yuyin_recommend_liked">已喜欢</string>
+    <string name="yuyin_recommend_not_liked">未喜欢</string>
+    <string name="yuyin_recommend_playback_loading">正在准备这首歌…</string>
+    <string name="yuyin_recommend_playback_failed">这首歌暂时没能播放 · 点此重试</string>
+</resources>

@@ -16,6 +16,7 @@ import com.ljyh.mei.data.model.room.CachedLyric
 import com.ljyh.mei.data.model.room.HistoryItem
 import com.ljyh.mei.data.model.room.Like
 import com.ljyh.mei.data.model.room.PlaybackHistory
+import com.ljyh.mei.data.model.room.PersonalHistoryItem
 import com.ljyh.mei.data.model.room.Song
 import kotlinx.coroutines.flow.Flow
 
@@ -52,7 +53,32 @@ interface HistoryDao {
     suspend fun insertOrUpdateSong(song: Song)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertHistory(history: PlaybackHistory)
+    suspend fun insertHistory(history: PlaybackHistory): Long
+
+    @Transaction
+    suspend fun startListeningHistory(song: Song, playedAt: Long, ownerKey: String?): Long {
+        insertOrUpdateSong(song)
+        return insertHistory(PlaybackHistory(songId = song.id, playedAt = playedAt, ownerKey = ownerKey))
+    }
+
+    @Query("""
+        UPDATE playback_history
+        SET playedDurationMs = :playedDurationMs, endReason = :endReason
+        WHERE historyId = :historyId AND playedDurationMs IS NULL
+    """)
+    suspend fun completeListeningHistory(historyId: Long, playedDurationMs: Long, endReason: String)
+
+    @Query("""
+        SELECT song.*, history.historyId, history.playedAt, history.ownerKey,
+            history.playedDurationMs, history.endReason
+        FROM playback_history AS history
+        INNER JOIN song ON history.songId = song.id
+        WHERE history.ownerKey = :ownerKey AND history.playedAt >= :since
+            AND history.playedAt <= :until AND history.playedDurationMs IS NOT NULL
+            AND history.playedDurationMs >= 0
+        ORDER BY history.playedAt DESC, history.historyId DESC
+    """)
+    fun observePersonalHistory(ownerKey: String, since: Long, until: Long): Flow<List<PersonalHistoryItem>>
 
     @Transaction
     suspend fun addSongToHistory(song: Song, playedAt: Long = System.currentTimeMillis()) {

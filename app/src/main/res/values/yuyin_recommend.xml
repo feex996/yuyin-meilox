@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="yuyin_recommend_subtitle">Discover your next favorite</string>
+    <string name="yuyin_recommend_personal_subtitle">Inspired by your recent listening</string>
+    <string name="yuyin_recommend_recent">Recent favorites</string>
+    <string name="yuyin_recommend_recent_entry">Recent favorites ›</string>
+    <string name="yuyin_recommend_recent_description">View %1$d recent favorites</string>
+    <string name="yuyin_recommend_recent_hint">The music you keep coming back to, all in one place.</string>
+    <string name="yuyin_recommend_reason">Selected for you</string>
+    <string name="yuyin_recommend_profile">Inspired by %1$d recent songs</string>
+    <string name="yuyin_recommend_position">%1$d of %2$d</string>
+    <string name="yuyin_recommend_swipe">Swipe up for your next discovery</string>
+    <string name="yuyin_recommend_more_loading">Finding more music…</string>
+    <string name="yuyin_recommend_more_failed">Couldn\'t load more · Retry</string>
+    <string name="yuyin_recommend_end">All caught up · Shuffle</string>
+    <string name="yuyin_recommend_load_more">Discover more</string>
+    <string name="yuyin_recommend_empty_title">A little quiet here</string>
+    <string name="yuyin_recommend_empty_body">This source has no recommendations yet. Try another source, or discover music through Search.</string>
+    <string name="yuyin_recommend_failed_title">The music will be back</string>
+    <string name="yuyin_recommend_connecting_title">Getting ready to play</string>
+    <string name="yuyin_recommend_connecting_body">Your recommendations are ready. Connecting to the player…</string>
+    <string name="yuyin_recommend_player_unavailable_title">The player needs a moment</string>
+    <string name="yuyin_recommend_player_unavailable_body">Your recommendations are saved here. You can explore music while the player reconnects.</string>
+    <string name="yuyin_recommend_source_settings">Choose a music source</string>
+    <string name="yuyin_recommend_explore">Explore music</string>
+    <string name="yuyin_recommend_cover_action">Open player for %1$s</string>
+    <string name="yuyin_recommend_liked">Liked</string>
+    <string name="yuyin_recommend_not_liked">Not liked</string>
+    <string name="yuyin_recommend_playback_loading">Preparing this song…</string>
+    <string name="yuyin_recommend_playback_failed">Couldn\'t play this song · Retry</string>
+</resources>
