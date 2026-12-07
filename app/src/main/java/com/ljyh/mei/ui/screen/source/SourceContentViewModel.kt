@@ -197,6 +197,11 @@ class SourceContentViewModel internal constructor(
                         if (cached != null) {
                             mutableState.value = state.value.copy(sections = cached.sections, categories = cached.categories, loading = false,
                                 hasMore = false, nextCursor = null, error = null, cachedSnapshot = false, hasSnapshotContent = true)
+                            // The cache is a fast first paint, not a freeze: revalidate it silently on every open.
+                            if (token == generation && requested is SourceContentRequest.Feed &&
+                                requested.kind == FeedKind.HOME && homeCache?.isOffline() != true) {
+                                revalidateCachedHome(requested, id, token, owner, cacheGuard)
+                            }
                             return@account
                         }
                         if (requested.canCacheSnapshot() && provider?.status == SourceStatus.READY &&
@@ -269,6 +274,40 @@ class SourceContentViewModel internal constructor(
     }
     fun prepareEditor(providerId: String) { request.value = SourceContentRequest.Editor(providerId) }
     fun refresh() { refreshVersion.value++ }
+
+    /** Refresh a cached home feed in the background; failures keep the displayed snapshot. */
+    private fun revalidateCachedHome(
+        requested: SourceContentRequest.Feed,
+        id: String,
+        token: Long,
+        owner: SourceHomeCacheOwner?,
+        cacheGuard: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            try {
+                load(requested, id, token, append = false)
+                var pages = 1
+                while (token == generation && state.value.error == null && !state.value.cachedSnapshot &&
+                    state.value.hasMore && pages < 10) {
+                    mutableState.value = state.value.copy(loading = true)
+                    load(requested, id, token, append = true)
+                    pages++
+                }
+                val current = state.value
+                if (token == generation && current.error == null && !current.cachedSnapshot && current.hasMore) {
+                    mutableState.value = current.copy(loading = false, hasMore = false, error = SourceErrorCode.INVALID_RESPONSE)
+                }
+                val final = state.value
+                if (token == generation && final.error == null && !final.cachedSnapshot && owner != null) {
+                    homeCache?.write(owner, SourceFeedPage(final.sections, final.categories), cacheGuard)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (_: Exception) {
+                // A silent revalidation failure must never blank the cached page.
+                if (token == generation) mutableState.value = state.value.copy(loading = false, refreshing = false)
+            }
+        }
+    }
 
     internal fun refreshOnPull(expected: SourceContentRequest, providerId: String): Boolean {
         val current = mutableState.value

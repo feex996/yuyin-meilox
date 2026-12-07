@@ -235,6 +235,8 @@ fun AppleMusicPlayer(
     }
 
     val animatedPlaybackCoverScale = rememberAppleMusicPlaybackScale(isPlaying, sheetExpanded)
+    val vinylRotation = rememberVinylRotation(isPlaying)
+    val vinylNeedle = rememberVinylNeedleAngle(isPlaying)
     val currentPlaying = rememberUpdatedState(isPlaying)
     val currentExpanded = rememberUpdatedState(sheetExpanded)
 
@@ -278,12 +280,15 @@ fun AppleMusicPlayer(
             maxOf(fmTopInset, AppleMusicDimensions.handleTopInset +
                 AppleMusicDimensions.handleHeight + AppleMusicDimensions.artworkHandleGap).toPx()
         }
-        val preferredArtworkSize = (maxWidthPx - with(density) {
+        // The artwork page hosts a NetEase-style vinyl: a medium disc anchored to the top start.
+        val vinylAvailableWidth = (maxWidthPx - with(density) {
             AppleMusicDimensions.artworkInset.toPx() * 2f
         }).coerceAtLeast(0f)
-        val metadataReservation = if (showAlbumInfo) albumInformationHeight + with(density) {
-            AppleMusicDimensions.albumInfoBottomGap.toPx()
-        } else 0f
+        val preferredArtworkSize = minOf(
+            with(density) { VinylDimensions.discSize.toPx() }, vinylAvailableWidth,
+        ).coerceAtLeast(0f)
+        // Album info sits beside the disc, so it no longer reserves space above the controls.
+        val metadataReservation = 0f
         val controlGap = if (isCompactControls) minimumControlGap else appleMusicControlGap(
             preferredArtworkSize, artworkTopLimit,
             maxHeightPx - baselineControlsHeight - metadataReservation - minTopMargin,
@@ -291,10 +296,9 @@ fun AppleMusicPlayer(
         )
         val recoveredControlSpace = if (isCompactControls) 0f else (defaultControlGap - controlGap) * 2f
         val measuredControlsHeight = baselineControlsHeight - recoveredControlSpace
-        val albumTop = appleMusicAlbumInfoTop(
-            maxHeightPx, measuredControlsHeight, albumInformationHeight,
-            with(density) { AppleMusicDimensions.albumInfoBottomGap.toPx() }, topSafeArea,
-        )
+        // Centre the info row vertically against the disc, to the right of it.
+        val albumTop = artworkTopLimit + with(density) { VinylDimensions.discTopGap.toPx() } +
+            maxOf(0f, (preferredArtworkSize - albumInformationHeight) / 2f)
         val controlsShown = !showLyrics || stateContainer.controlsVisible
         val controlsFadeShift = animateFloatAsState(
             targetValue = if (controlsShown) 0f else 0.6f,
@@ -302,28 +306,12 @@ fun AppleMusicPlayer(
             label = "LyricControlsFade",
         )
         // --- 动态计算封面大小 ---
-        // Recover the existing bottom edge before changing the visible cover width.
-        val normalPaddingH = with(density) { (PlayerHorizontalPadding + 24.dp).toPx() }
-        val maxAvailableWidth = maxWidthPx - (normalPaddingH * 2)
-
-        val availableVerticalSpace = maxHeightPx - bottomControlsHeight - topSafeArea - minTopMargin
-
-        val previousSize = min(maxAvailableWidth, availableVerticalSpace.coerceAtLeast(0f)).coerceAtLeast(1f)
-
-        val realAvailableHeight = (maxHeightPx - bottomControlsHeight - topSafeArea)
-        val verticalBias = (realAvailableHeight - previousSize) / 2
-        val previousTop = topSafeArea + verticalBias.coerceAtLeast(with(density) { fmTopInset.toPx() })
-
-        val previousStart = (maxWidthPx - previousSize) / 2
-        val normalBounds = appleMusicAlbumBounds(
-            Rect(previousStart, previousTop, previousStart + previousSize,
-                maxOf(previousTop + previousSize, artworkTopLimit + preferredArtworkSize)),
-            viewportWidth = maxWidthPx,
-            // Flamingo uses 15.dp outer padding plus 9.dp inner padding while playing.
-            horizontalInset = with(density) { AppleMusicDimensions.artworkInset.toPx() },
-            topLimit = artworkTopLimit,
-            bottomLimit = if (showAlbumInfo) albumTop - minTopMargin
-                else maxHeightPx - measuredControlsHeight - minTopMargin,
+        // The vinyl keeps the reference player's start inset and hugs the top edge.
+        val vinylTop = artworkTopLimit + with(density) { VinylDimensions.discTopGap.toPx() }
+        val vinylStart = with(density) { AppleMusicDimensions.artworkInset.toPx() }
+        val normalBounds = Rect(
+            vinylStart, vinylTop,
+            vinylStart + preferredArtworkSize, vinylTop + preferredArtworkSize,
         )
         val normalSize = normalBounds.width
 
@@ -357,7 +345,7 @@ fun AppleMusicPlayer(
         }
         val infoRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         val actionsGapPx = with(density) { 0.dp.toPx() }
-        val albumInsetPx = with(density) { AppleMusicDimensions.albumInfoInset.toPx() }
+        val albumInsetPx = normalBounds.right + with(density) { VinylDimensions.infoSideGap.toPx() }
         val headerTextLeft = headerStart + headerSize + with(density) { 12.dp.toPx() }
         val headerTextOrigin = {
             Offset(
@@ -383,7 +371,7 @@ fun AppleMusicPlayer(
                     albumTop + (albumRowSize.height - albumActionsSize.height) / 2f)
             } else headerActionsOrigin()
         }
-        val normalRadius = with(density) { 12.dp.toPx() }
+        val normalRadius = normalSize / 2f
         val normalShadow = with(density) { 16.dp.toPx() }
         // Keep image measurement stable; only layer properties observe animation frames.
         val artworkLayoutSize = normalSize.roundToInt().coerceAtLeast(1)
@@ -644,7 +632,10 @@ fun AppleMusicPlayer(
                             modifier = Modifier
                                 .align(AbsoluteAlignment.TopLeft)
                                 .absoluteOffset { IntOffset(albumInsetPx.roundToInt(), albumTop.roundToInt()) }
-                                .width(screenWidth - AppleMusicDimensions.albumInfoInset * 2)
+                                .width(with(density) {
+                                    (maxWidthPx - albumInsetPx - AppleMusicDimensions.albumInfoInset.toPx())
+                                        .coerceAtLeast(0f).toDp()
+                                })
                                 .height(albumInfoHeight)
                                 .onSizeChanged { albumRowSize = it }
                                 .playerInfoVisibility(albumInfoVisible),
@@ -855,21 +846,13 @@ fun AppleMusicPlayer(
                         )
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) { currentCoverUrl ->
-                    Box(Modifier.fillMaxSize()) {
-                        if (currentCoverUrl != null) {
-                            val retainedPainter = remember(currentCoverUrl) {
-                                sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
-                            }
-                            val painter = sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
-                                ?: retainedPainter
-                            if (painter != null) Image(
-                                painter = painter,
-                                contentDescription = "Cover",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
+                    val retainedPainter = remember(currentCoverUrl) {
+                        sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
                     }
+                    val painter = sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
+                        ?: retainedPainter
+                    val vinylFraction = VinylMotion.vinylFraction(artworkFrame().bounds.width, normalSize)
+                    VinylArtworkContent(painter, vinylRotation, vinylNeedle, vinylFraction, Modifier.fillMaxSize())
                 }
             }
         }

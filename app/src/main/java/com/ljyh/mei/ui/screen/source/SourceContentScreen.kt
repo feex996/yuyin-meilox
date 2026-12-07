@@ -125,10 +125,13 @@ internal fun rememberSourceQueuePlayer(
         { tracks, index ->
             if (tracks.isNotEmpty() && index in tracks.indices) {
                 val paged = queueRequest != null && !(queueRequest is SourceContentRequest.Detail && queueRequest.ref is TrackRef)
-                val queue = if (paged) viewModel?.pagedQueue(queueRequest!!, tracks, index, title) else ListQueue(
-                    id = id, title = title,
-                    items = tracks.map { track -> track.toMediaMetadata().toMediaItem().let { it.mediaId to it } },
-                    startIndex = index, position = 0,
+                val items = tracks.map { track -> track.toMediaMetadata().toMediaItem().let { it.mediaId to it } }
+                val queue = if (paged) viewModel?.pagedQueue(queueRequest!!, tracks, index, title) ?: ListQueue(
+                    // A stale snapshot must never mute a tap: fall back to the visible tracks so
+                    // playback always switches to whatever playlist/album is on screen.
+                    id = id, title = title, items = items, startIndex = index, position = 0,
+                ) else ListQueue(
+                    id = id, title = title, items = items, startIndex = index, position = 0,
                 )
                 if (queue != null && player != null) {
                     if (preserveRepeatMode) player.playQueue(queue, shuffle = shuffle,

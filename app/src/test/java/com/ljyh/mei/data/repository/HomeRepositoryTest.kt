@@ -463,12 +463,17 @@ class HomeRepositoryTest {
         }
         reopened.open(SourceContentRequest.Feed(FeedKind.HOME, providerId = "qq"))
         reopened.state.first { !it.loading && it.sections.size == 2 }
-        assertEquals(2, fixture.provider.requests.size)
+        assertTrue(refreshingStates.none { it })
+        // The cached feed paints instantly, then silently revalidates in the background.
+        advanceUntilIdle()
+        awaitCache(fixture)
+        assertEquals(listOf(0, 30, 0, 30), fixture.provider.requests.map { it.offset })
+        assertEquals(listOf("page-0", "page-30"), reopened.state.value.sections.map { it.id })
         assertTrue(refreshingStates.none { it })
         refreshingStates.clear()
         reopened.refresh()
-        reopened.state.first { !it.loading && !it.refreshing && fixture.provider.requests.size == 4 }
-        assertEquals(listOf(false, false, true, false), fixture.provider.requests.map { it.refresh })
+        reopened.state.first { !it.loading && !it.refreshing && fixture.provider.requests.size == 6 }
+        assertEquals(listOf(false, false, false, false, true, false), fixture.provider.requests.map { it.refresh })
         assertTrue(refreshingStates.dropLast(1).isNotEmpty())
         assertTrue(refreshingStates.dropLast(1).all { it })
         assertFalse(refreshingStates.last())
@@ -495,6 +500,43 @@ class HomeRepositoryTest {
         reopened.state.first { !it.loading && it.sections.size == 2 }
         awaitCache(fixture, rejects = "{broken")
         assertNotNull(fixture.cache.read(fixture.owner, fixture.provider))
+    }
+
+    @Test fun cachedHomeRevalidationFailureKeepsTheSnapshotSilent() = runTest(dispatcher) {
+        val fixture = Fixture()
+        val first = fixture.model()
+        first.open(SourceContentRequest.Feed(FeedKind.HOME, providerId = "qq"))
+        first.state.first { !it.loading && it.sections.size == 2 }
+        awaitCache(fixture)
+        first.viewModelScope.cancel()
+        fixture.provider.failFeed = true
+        val reopened = fixture.model()
+        reopened.open(SourceContentRequest.Feed(FeedKind.HOME, providerId = "qq"))
+        val cached = reopened.state.first { !it.loading && it.sections.size == 2 }
+        advanceUntilIdle()
+        val kept = reopened.state.value
+        assertEquals(cached.sections.map { it.id }, kept.sections.map { it.id })
+        assertNull(kept.error)
+        assertFalse(kept.loading)
+        assertFalse(kept.refreshing)
+    }
+
+    @Test fun playlistQueueSnapshotMismatchYieldsNullForTheVisibleTracksFallback() = runTest(dispatcher) {
+        val provider = ProfileProvider()
+        val registry = ProviderRegistry(listOf(provider))
+        val model = SourceContentViewModel(SourceRouter(registry), SourcePreferences(MemoryPreferences()), registry).also(models::add)
+        model.open(SourceContentRequest.Detail(PlaylistRef("profile", "playlist")))
+        model.state.first { !it.loading && it.detail is SourceItem.PlaylistItem }
+        val tracks = model.state.value.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
+        assertTrue(tracks.isNotEmpty())
+        val detail = model.state.value.detail as SourceItem.PlaylistItem
+        val request = SourceContentRequest.Detail(detail.playlist.ref)
+        // The matching snapshot builds the paged queue that follows the whole playlist.
+        assertNotNull(model.pagedQueue(request, tracks, 0, "Playlist"))
+        // Every null case documents a UI fallback to the visible tracks instead of a muted tap.
+        assertNull(model.pagedQueue(request, tracks + tracks, 0, "Playlist"))
+        assertNull(model.pagedQueue(request, tracks, 5, "Playlist"))
+        assertNull(model.pagedQueue(SourceContentRequest.Detail(PlaylistRef("profile", "other")), tracks, 0, "Playlist"))
     }
 
     @Test fun offlineColdHomeUsesYesterdaySnapshotWithoutCallingTheSource() = runTest(dispatcher) {
@@ -851,6 +893,7 @@ class HomeRepositoryTest {
         override val featureRoutes = setOf("podcasts")
         val requests = mutableListOf<PageRequest>()
         var failAppend = false
+        var failFeed = false
         var repeatAppend = false
         var categories = emptyList<SourceCategory>()
         var pending: CompletableDeferred<Unit>? = null
@@ -859,6 +902,7 @@ class HomeRepositoryTest {
             requests += page
             pending?.await()
             if (emptyFeed) return SourceFeedPage(emptyList())
+            if (failFeed) throw SourceException(SourceErrorCode.NETWORK)
             if (page.offset > 0 && failAppend) throw SourceException(SourceErrorCode.NETWORK)
             val contentOffset = if (repeatAppend) 0 else page.offset
             return SourceFeedPage(listOf(SourceFeedSection("page-$contentOffset", "Page", SourceFeedLayout.TRACKS,
