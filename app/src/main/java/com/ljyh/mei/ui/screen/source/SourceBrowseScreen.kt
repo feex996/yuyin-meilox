@@ -194,6 +194,9 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioCard
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderCollapse
 import com.ljyh.mei.ui.screen.main.home.HomeShimmer
+import com.ljyh.mei.ui.screen.main.findmusic.OfficialPlaylistSkeleton
+import com.ljyh.mei.ui.screen.main.findmusic.officialPlaylistEntries
+import com.ljyh.mei.ui.screen.main.findmusic.officialPlaylistItems
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -203,6 +206,7 @@ fun SourceFeedScreen(
     initialCategory: String? = null,
     isNavigationTab: Boolean = true,
     providerId: String? = null,
+    officialPlaylists: Boolean = false,
     viewModel: SourceContentViewModel = hiltViewModel(key = "source-feed:${kind.name}:${providerId.orEmpty()}"),
 ) {
     val glassColors = LocalGlassColors.current
@@ -222,6 +226,10 @@ fun SourceFeedScreen(
     val play = rememberSourceQueuePlayer("source-feed:$selectedId:${kind.name}", title)
     val choices = browsableProviders(providers)
     val categories = state.categories.takeIf { state.providerId == selectedId }.orEmpty()
+    val officialEmptyText = stringResource(R.string.official_playlist_empty)
+    val officialEntries = remember(state.sections, officialPlaylists) {
+        if (officialPlaylists) officialPlaylistEntries(state.sections) else emptyList()
+    }
     var loadingCard by remember(selectedId, categoryId) { mutableStateOf<String?>(null) }
     var cardJob by remember { mutableStateOf<Job?>(null) }
     var actionGeneration by remember { mutableStateOf(0L) }
@@ -314,7 +322,7 @@ fun SourceFeedScreen(
                     }
                     if (kind == FeedKind.DISCOVER && categories.isNotEmpty()) item("source-feed-categories") {
                         // 余音：顶部分区只留前三个和后三个，页面更简洁；其余分类通过搜索/歌单页仍可达
-                        val visibleCategories = if (categories.size > 6) categories.take(3) + categories.takeLast(3) else categories
+                        val visibleCategories = if (!officialPlaylists && categories.size > 6) categories.take(3) + categories.takeLast(3) else categories
                         LazyRow(Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(), contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = 16.dp)),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(visibleCategories, key = { it.id }) { category ->
@@ -330,7 +338,9 @@ fun SourceFeedScreen(
                         }
                     }
                     if (state.providerId == selectedId) {
-                        if (kind == FeedKind.DISCOVER) {
+                        if (officialPlaylists) {
+                            officialPlaylistItems(officialEntries, discoverColumns) { navigateSourceContent(nav, it) }
+                        } else if (kind == FeedKind.DISCOVER) {
                             sourceDiscoverItems(state.sections, discoverColumns, !device.isTablet, { navigateSourceContent(nav, it) }, play,
                                 { track, anchor -> selection = track to anchor }, ::openCard, loadingCard, trackMenuAnchor)
                         } else state.sections.forEachIndexed { index, section ->
@@ -342,17 +352,19 @@ fun SourceFeedScreen(
                                     menuAnchorState = trackMenuAnchor)
                             }
                         }
-                        sourceBrowseStatus(state, state.sections.sumOf { if (it.cards.isNotEmpty()) it.cards.size else it.items.size },
-                            emptyText = if (kind == FeedKind.HOME) "暂无推荐内容" else "暂无发现内容",
+                        sourceBrowseStatus(state, if (officialPlaylists) officialEntries.size else state.sections.sumOf { if (it.cards.isNotEmpty()) it.cards.size else it.items.size },
+                            emptyText = if (officialPlaylists) officialEmptyText else if (kind == FeedKind.HOME) "暂无推荐内容" else "暂无发现内容",
                             horizontalPadding = HomeRowHorizontalPadding,
-                            // 余音：发现页每个分区只展示最多 6 张卡，不再自动翻页（翻页内容看不到，还会多耗请求、触发异常）
-                            autoLoadMore = kind != FeedKind.DISCOVER,
+                            // Official category pages expose every playlist and keep their server-owned pagination.
+                            autoLoadMore = officialPlaylists || kind != FeedKind.DISCOVER,
                             discoverSkeleton = kind == FeedKind.DISCOVER,
+                            officialPlaylistSkeleton = officialPlaylists,
                             onRetry = viewModel::refresh, onLoadMore = viewModel::loadMore,
                             onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) },
                         )
                     } else item("source-feed-switching") {
-                        if (kind == FeedKind.DISCOVER) SourceDiscoverSkeleton() else SourceBrowseLoading()
+                        if (officialPlaylists) OfficialPlaylistSkeleton(discoverColumns)
+                        else if (kind == FeedKind.DISCOVER) SourceDiscoverSkeleton() else SourceBrowseLoading()
                     }
                 }
             }
@@ -1154,12 +1166,14 @@ private fun LazyListScope.sourceBrowseStatus(
     trackSkeleton: Boolean = false,
     autoLoadMore: Boolean = true,
     discoverSkeleton: Boolean = false,
+    officialPlaylistSkeleton: Boolean = false,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onConfigure: () -> Unit,
 ) {
     if (state.loading) item("source-content-loading") {
-        if (discoverSkeleton && itemCount == 0) SourceDiscoverSkeleton()
+        if (officialPlaylistSkeleton && itemCount == 0) OfficialPlaylistSkeleton()
+        else if (discoverSkeleton && itemCount == 0) SourceDiscoverSkeleton()
         else if (trackSkeleton) SourceTrackBrowseLoading() else SourceBrowseLoading()
     }
     state.error?.let { error ->

@@ -1,0 +1,97 @@
+name: Official playlist APK (artifact only)
+
+on:
+  push:
+    branches: ['minis/official-playlists-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-playlists-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned Glasmio
+        uses: actions/checkout@v4
+        with:
+          repository: NEORUAA/Glasmio
+          ref: 65194ad7343a390f32e2993b5f4466752a3b3f55
+          path: .glasmio-ci
+          persist-credentials: false
+      - name: Place Glasmio beside the app checkout
+        run: mv "$GITHUB_WORKSPACE/.glasmio-ci" "$GITHUB_WORKSPACE/../Glasmio"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 15859902
+          packages: platform-tools
+      - name: Install the project's Android SDK packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: current
+          cache-read-only: false
+      - name: Test bundled official discovery and playback
+        run: node --test scripts/test-netease-discovery.cjs scripts/test-netease-playback.cjs
+      - name: Run playlist, feed, and request cancellation regression tests
+        run: >-
+          gradle :app:testDebugUnitTest
+          --tests '*.OfficialPlaylistContentTest'
+          --tests '*.HomeRepositoryTest'
+          --tests '*.PlaylistContentTest'
+          --tests '*.ScriptPluginPolicyTest.requestTimeoutMsAcceptsOnlyBoundedJsonIntegersAndDefaultsToFifteenSeconds'
+          --tests '*.ScriptPluginPolicyTest.selectedApiAdmissionDeadlineExpiresAtFourSecondsWithoutAddingPermits'
+          --tests '*.ScriptPluginPolicyTest.apiAdmissionHasAnEndToEndDeadlineAndCallerCancellationDoesNotConsumeASlot'
+          -Pglasmio.source=true
+          -Pmei.applicationId=com.feex996.yuyin
+          -Pmei.buildCommitSha=${{ github.sha }}
+      - name: Build optimized release APK
+        run: >-
+          gradle :app:assembleRelease
+          -Pglasmio.source=true
+          -Pmei.applicationId=com.feex996.yuyin
+          -Pmei.buildCommitSha=${{ github.sha }}
+      - name: Sign with the existing YuYin certificate and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p deliverables
+          bt="$ANDROID_HOME/build-tools/37.0.0"
+          apk=$(ls app/build/outputs/apk/release/*.apk | head -n1)
+          "$bt/zipalign" -f -p 4 "$apk" aligned.apk
+          # Reuse the existing build credential without putting it in the command or log.
+          export KS_PASS="$(python3 -c 'import pathlib,re; print(re.search(r"--ks-pass pass:([^\s]+)", pathlib.Path(".github/workflows/yuyin.yml").read_text()).group(1))')"
+          "$bt/apksigner" sign --ks signing/yuyin-release.p12 --ks-type PKCS12 \
+            --ks-pass env:KS_PASS --ks-key-alias yuyin \
+            --out deliverables/yuyin-1.55.2-official-playlists.apk aligned.apk
+          unset KS_PASS
+          "$bt/apksigner" verify --verbose --print-certs deliverables/*.apk | tee deliverables/signature-verification.txt
+          "$bt/zipalign" -c -p 4 deliverables/*.apk
+          "$bt/aapt2" dump badging deliverables/*.apk > deliverables/apk-badging.txt
+          sha256sum deliverables/*.apk > deliverables/SHA256SUMS.txt
+          git rev-parse HEAD > deliverables/source-commit.txt
+          python3 scripts/summarize-official-playlist-tests.py > deliverables/test-summary.txt
+          cat deliverables/test-summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-playlists-test-results
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yuyin-official-playlists-${{ github.run_number }}
+          path: deliverables/
+          if-no-files-found: error
+          retention-days: 14

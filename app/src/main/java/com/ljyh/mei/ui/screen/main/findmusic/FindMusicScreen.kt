@@ -2,32 +2,35 @@ package com.ljyh.mei.ui.screen.main.findmusic
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.R
 import com.ljyh.mei.source.api.FeedKind
-import com.ljyh.mei.ui.navigation.MeiloXLoadingPage
-import com.ljyh.mei.ui.screen.search.SourceSearchViewModel
+import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.ui.screen.source.SourceFeedScreen
 
+/** The discovery tab has a stable official source, independent of playback/search preferences. */
 @Composable
 fun FindMusicScreen(
     modifier: Modifier = Modifier,
     initialCategory: String? = null,
     titleOverride: String? = null,
     isNavigationTab: Boolean = false,
-    sourceViewModel: SourceSearchViewModel = hiltViewModel(key = "source-browse-choice"),
     providerId: String? = null,
 ) {
-    val settings by sourceViewModel.settings.collectAsState()
-    LaunchedEffect(sourceViewModel) { sourceViewModel.useBrowsePreference() }
-    val selectedProviderId = providerId ?: settings?.preferredBrowseProvider
-    when {
-        selectedProviderId == null -> MeiloXLoadingPage(titleOverride ?: stringResource(R.string.app_tab_explore))
-        else -> Box(modifier) { SourceFeedScreen(titleOverride ?: stringResource(R.string.app_tab_explore), FeedKind.DISCOVER, initialCategory = initialCategory, isNavigationTab = isNavigationTab, providerId = providerId) }
+    val selectedProviderId = providerId ?: ProviderIds.NETEASE
+    val officialPlaylists = selectedProviderId == ProviderIds.NETEASE
+    val title = titleOverride ?: stringResource(
+        if (officialPlaylists) R.string.official_playlist_recommendations else R.string.app_tab_explore,
+    )
+    Box(modifier) {
+        SourceFeedScreen(
+            title = title,
+            kind = FeedKind.DISCOVER,
+            initialCategory = initialCategory,
+            isNavigationTab = isNavigationTab,
+            providerId = selectedProviderId,
+            officialPlaylists = officialPlaylists,
+        )
     }
 }
