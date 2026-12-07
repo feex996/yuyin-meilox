@@ -359,7 +359,13 @@ fun SourceFeedScreen(
                             autoLoadMore = officialPlaylists || kind != FeedKind.DISCOVER,
                             discoverSkeleton = kind == FeedKind.DISCOVER,
                             officialPlaylistSkeleton = officialPlaylists,
-                            onRetry = viewModel::refresh, onLoadMore = viewModel::loadMore,
+                            onRetry = {
+                                if (kind == FeedKind.DISCOVER && selectedId == ProviderIds.NETEASE &&
+                                    state.sections.any { it.items.isNotEmpty() || it.cards.isNotEmpty() } && state.hasMore &&
+                                    state.error != SourceErrorCode.AUTH_REQUIRED && state.error != SourceErrorCode.AUTH_EXPIRED) {
+                                    viewModel.loadMore()
+                                } else viewModel.refresh()
+                            }, onLoadMore = viewModel::loadMore,
                             onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) },
                         )
                     } else item("source-feed-switching") {

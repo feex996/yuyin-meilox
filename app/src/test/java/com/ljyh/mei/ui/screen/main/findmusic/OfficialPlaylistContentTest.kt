@@ -35,7 +35,7 @@ class OfficialPlaylistContentTest {
 
     @Test fun rejectsOtherSourcesBlankIdentifiersAndUntitledRows() {
         val result = officialPlaylistEntries(listOf(section("mixed", listOf(
-            playlist("ok"), playlist("foreign", "gd"), playlist(""), playlist("blank", title = " "),
+            playlist("ok"), playlist("foreign", "gd"), playlist(" "), playlist("blank", title = " "),
         ))))
         assertEquals(listOf("ok"), result.map { it.ref.playlistId })
     }

@@ -608,6 +608,108 @@ class HomeRepositoryTest {
         assertEquals(1, vm.state.value.sections.size)
     }
 
+    @Test fun officialPlaylistNetworkAppendFailureRetriesOnlyTheFailedPage() = runTest(dispatcher) {
+        assertOfficialPlaylistAppendRetry(invalidResponse = false)
+    }
+
+    @Test fun officialPlaylistInvalidAppendResponseKeepsItsRetryCursor() = runTest(dispatcher) {
+        assertOfficialPlaylistAppendRetry(invalidResponse = true)
+    }
+
+    private suspend fun TestScope.assertOfficialPlaylistAppendRetry(invalidResponse: Boolean) {
+        val provider = DiscoverPlaylistProvider()
+        val model = discoverModel(provider)
+        model.open(SourceContentRequest.Feed(FeedKind.DISCOVER, providerId = provider.id))
+        val first = model.state.first { !it.loading && it.sections.isNotEmpty() }
+        val expectedError = if (invalidResponse) SourceErrorCode.INVALID_RESPONSE else SourceErrorCode.NETWORK
+        provider.invalidAppend = invalidResponse
+        provider.appendFailure = SourceErrorCode.NETWORK.takeUnless { invalidResponse }
+        model.loadMore()
+        val failed = model.state.first { !it.loading && it.error == expectedError }
+        assertEquals(first.sections, failed.sections)
+        assertTrue(failed.hasMore)
+        assertEquals(first.nextCursor, failed.nextCursor)
+        assertEquals(first.nextOffset, failed.nextOffset)
+        assertFalse(failed.refreshing)
+        runCurrent()
+        assertEquals("A failed append must not retry itself", 2, provider.requests.size)
+
+        provider.invalidAppend = false
+        provider.appendFailure = null
+        model.loadMore()
+        model.state.first { !it.loading && it.error == null && !it.hasMore }
+        assertEquals(listOf(0, 30, 30), provider.requests.map { it.second.offset })
+        assertEquals(listOf(null, "next", "next"), provider.requests.map { it.second.cursor })
+        assertTrue(provider.requests.none { it.second.refresh })
+        assertEquals(listOf("all-0", "all-30"), model.state.value.sections.single().items.map { it.ref.contentId })
+    }
+
+    @Test fun officialPlaylistAuthAppendFailuresCannotRetryThePage() = runTest(dispatcher) {
+        for (code in listOf(SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED)) {
+            val provider = DiscoverPlaylistProvider()
+            val model = discoverModel(provider)
+            model.open(SourceContentRequest.Feed(FeedKind.DISCOVER, providerId = provider.id))
+            val first = model.state.first { !it.loading && it.sections.isNotEmpty() }
+            provider.appendFailure = code
+            model.loadMore()
+            val failed = model.state.first { !it.loading && it.error == code }
+            assertEquals(first.sections, failed.sections)
+            assertFalse(failed.hasMore)
+            provider.appendFailure = null
+            model.loadMore()
+            runCurrent()
+            assertEquals(2, provider.requests.size)
+            assertEquals(code, model.state.value.error)
+        }
+    }
+
+    @Test fun otherSourceDiscoverAppendFailureStillStopsSilently() = runTest(dispatcher) {
+        val provider = DiscoverPlaylistProvider("qq")
+        val model = discoverModel(provider)
+        model.open(SourceContentRequest.Feed(FeedKind.DISCOVER, providerId = provider.id))
+        val first = model.state.first { !it.loading && it.sections.isNotEmpty() }
+        provider.appendFailure = SourceErrorCode.NETWORK
+        model.loadMore()
+        val failed = model.state.first { !it.loading && !it.hasMore }
+        assertEquals(first.sections, failed.sections)
+        assertNull(failed.error)
+        assertNull(failed.nextCursor)
+    }
+
+    @Test fun officialPlaylistCategorySwitchCancelsAPendingManualAppendRetry() = runTest(dispatcher) {
+        val provider = DiscoverPlaylistProvider()
+        val model = discoverModel(provider)
+        model.open(SourceContentRequest.Feed(FeedKind.DISCOVER, providerId = provider.id))
+        model.state.first { !it.loading && it.sections.isNotEmpty() }
+        provider.appendFailure = SourceErrorCode.NETWORK
+        model.loadMore()
+        model.state.first { !it.loading && it.error == SourceErrorCode.NETWORK }
+        provider.appendFailure = null
+        val pending = CompletableDeferred<Unit>()
+        provider.appendGate = pending
+        model.loadMore()
+        runCurrent()
+        assertTrue(model.state.value.loading)
+        assertEquals(3, provider.requests.size)
+        model.open(SourceContentRequest.Feed(FeedKind.DISCOVER, categoryId = "next-category", providerId = provider.id))
+        val next = model.state.first {
+            !it.loading && it.sections.singleOrNull()?.id == "next-category"
+        }
+        assertTrue(provider.appendCancelled)
+        assertNull(next.error)
+        assertEquals(listOf("next-category-0"), next.sections.single().items.map { it.ref.contentId })
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(next, model.state.value)
+        assertEquals(listOf(null, null, null, "next-category"), provider.requests.map { it.first })
+        assertEquals(listOf(0, 30, 30, 0), provider.requests.map { it.second.offset })
+    }
+
+    private fun discoverModel(provider: DiscoverPlaylistProvider): SourceContentViewModel {
+        val registry = ProviderRegistry(listOf(provider))
+        return SourceContentViewModel(SourceRouter(registry), SourcePreferences(MemoryPreferences()), registry).also(models::add)
+    }
+
     @Test fun categorySwitchKeepsItsControlsWhileAnAccountSwitchClearsThem() = runTest(dispatcher) {
         val fixture = Fixture()
         val categories = listOf(SourceCategory("all", "All"), SourceCategory("next", "Next"))
@@ -710,6 +812,33 @@ class HomeRepositoryTest {
             return SourcePage(listOf(Track(TrackRef(id, "track-$displayedPlaylistVersion"), "Track", emptyList())))
         }
     }
+    private class DiscoverPlaylistProvider(override val id: String = ProviderIds.NETEASE) : MusicProvider, FeedCapability {
+        override val displayName = "Discover fixture"
+        override val version = "1"
+        override val instanceId = ProviderInstanceId("fixture:$id")
+        override val capabilities = setOf(SourceCapability.FEED)
+        override val feedKinds = setOf(FeedKind.DISCOVER)
+        val requests = mutableListOf<Pair<String?, PageRequest>>()
+        var appendFailure: SourceErrorCode? = null
+        var invalidAppend = false
+        var appendGate: CompletableDeferred<Unit>? = null
+        var appendCancelled = false
+        override suspend fun getFeed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage {
+            requests += categoryId to page
+            if (page.offset > 0) {
+                try { appendGate?.await() }
+                catch (cancelled: CancellationException) { appendCancelled = true; throw cancelled }
+                appendFailure?.let { throw SourceException(it) }
+            }
+            val category = categoryId ?: "all"
+            val section = SourceFeedSection(category, "Playlists", SourceFeedLayout.PLAYLISTS,
+                listOf(SourceItem.PlaylistItem(SourcePlaylist(PlaylistRef(id, "$category-${page.offset}"), "Playlist"))))
+            // A repeated server cursor exercises the real ViewModel INVALID_RESPONSE path.
+            val hasMore = page.offset == 0 || invalidAppend
+            return SourceFeedPage(listOf(section), hasMore = hasMore, nextCursor = "next".takeIf { hasMore })
+        }
+    }
+
     private class FeedProvider : MusicProvider, FeedCapability, AccountRevisionCapability, SourceFeatureCapability, FeatureContribution {
         override val id = "qq"
         override val displayName = "Fixture"

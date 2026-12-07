@@ -548,6 +548,15 @@ class SourceContentViewModel internal constructor(
                         restoreCachedPage(requested, owner, token)) return
                 }
             }
+            // Official playlist pages retain their failed cursor for an explicit loadMore retry.
+            // A visible error suppresses automatic pagination; auth failures must restart via refresh.
+            if (token == generation && append && requested is SourceContentRequest.Feed &&
+                requested.kind == FeedKind.DISCOVER && id == ProviderIds.NETEASE) {
+                mutableState.value = state.value.copy(loading = false, refreshing = false, error = code,
+                    account = state.value.account.takeUnless { authFailure },
+                    hasMore = state.value.hasMore && !authFailure)
+                return
+            }
             // 余音：发现页等分页追加失败时（某个分区的下一页异常），只停止该分区继续翻页，
             // 已显示的分区照常保留，不再在页面后半段整块显示「音源返回异常」。
             if (token == generation && append && !authFailure && requested is SourceContentRequest.Feed &&
