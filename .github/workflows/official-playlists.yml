@@ -41,6 +41,8 @@ jobs:
         with:
           gradle-version: current
           cache-read-only: false
+      - name: Install report file scanner
+        run: command -v rg >/dev/null || { sudo apt-get update && sudo apt-get install -y ripgrep; }
       - name: Test bundled official discovery and playback
         run: node --test scripts/test-netease-discovery.cjs scripts/test-netease-playback.cjs
       - name: Run playlist, feed, and request cancellation regression tests
@@ -90,6 +92,7 @@ jobs:
             app/build/test-results/testDebugUnitTest/
             app/build/reports/tests/testDebugUnitTest/
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: yuyin-official-playlists-${{ github.run_number }}
           path: deliverables/
