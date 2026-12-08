@@ -119,7 +119,14 @@ internal fun nativeLyricIdentity(metadata: MediaMetadata): String? = metadata.tr
 internal fun matchingLyricIdentity(origin: Track, candidates: List<Track>): String? {
     if (origin.title.isBlank() || origin.artists.none { it.name.isNotBlank() } || origin.durationMs <= 0) return null
     val matcher = TrackMatcher()
-    return matcher.automatic(matcher.rank(origin, candidates))?.track?.ref?.trackId
+    val ranked = matcher.rank(origin, candidates)
+    val best = ranked.firstOrNull() ?: return null
+    if (best.confidence < TrackMatcher.ACCEPT_THRESHOLD) return null
+    // Playback can treat duplicate releases as interchangeable; lyric catalogue IDs
+    // cannot, because different releases may carry different offsets or lyric files.
+    // Keep the lyric lookup's conservative ambiguity contract independent of that policy.
+    if (ranked.size > 1 && best.confidence - ranked[1].confidence < TrackMatcher.AMBIGUITY_MARGIN) return null
+    return best.track.ref.trackId
 }
 
 /** Only the public fields needed to identify a recording cross the lyric boundary. */
