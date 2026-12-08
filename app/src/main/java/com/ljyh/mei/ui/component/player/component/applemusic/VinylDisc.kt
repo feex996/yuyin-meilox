@@ -118,7 +118,7 @@ internal fun VinylArtworkContent(
                 0.89f to Color.Black.copy(alpha = 0.20f),
                 0.96f to Color.Black.copy(alpha = 0.11f),
                 1f to Color.Transparent,
-                center = center + Offset(0f, radius * 0.025f), radius = radius,
+                center = Offset(size.width / 2f, size.height / 2f + radius * 0.025f), radius = radius,
             )
             onDrawBehind { drawCircle(softShadow, radius = radius) }
         }) {
