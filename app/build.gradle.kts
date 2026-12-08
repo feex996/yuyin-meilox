@@ -96,8 +96,8 @@ android {
             .get()
         minSdk = 31
         targetSdk = 37
-        versionCode = 18
-        versionName = "1.55.3-playlists"
+        versionCode = 19
+        versionName = "1.55.4-playlists"
         buildConfigField("long", "BUILD_NUMBER", "${buildNumber}L")
         buildConfigField("String", "BUILD_COMMIT_SHA", "\"$buildCommitSha\"")
         buildConfigField("boolean", "BUILD_SOURCE_DIRTY", buildSourceDirty.toString())

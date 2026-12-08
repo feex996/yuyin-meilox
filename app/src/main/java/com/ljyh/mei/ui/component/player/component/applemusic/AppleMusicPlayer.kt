@@ -135,9 +135,8 @@ fun AppleMusicPlayer(
 
     // --- Apple Music 特定状态 ---
     val lyricsRequest = LocalPlayerLyricsRequest.current
-    var page by remember {
-        mutableStateOf(if (lyricsRequest?.value == true) AppleMusicPlayerPage.Lyrics else AppleMusicPlayerPage.Artwork)
-    }
+    // Open directly on the vinyl + lyrics layout, including the very first frame.
+    var page by remember { mutableStateOf(AppleMusicPlayerPage.Lyrics) }
     LaunchedEffect(lyricsRequest?.value) {
         if (lyricsRequest?.value == true) {
             page = AppleMusicPlayerPage.Lyrics
@@ -194,13 +193,20 @@ fun AppleMusicPlayer(
     }
 
     // --- Apple Music 特定的 LaunchedEffect ---
-    BackHandler(enabled = sheetExpanded && showDetail) {
-        page = AppleMusicPlayerPage.Artwork
+    BackHandler(enabled = sheetExpanded && showQueue) {
+        page = AppleMusicPlayerPage.Lyrics
     }
 
+    // Reopening never leaves the user on a cover-only or queue page.
+    LaunchedEffect(sheetExpanded) {
+        if (sheetExpanded) {
+            page = AppleMusicPlayerPage.Lyrics
+            stateContainer.controlsVisible = true
+        }
+    }
 
     // --- Animation & Geometry Calculation ---
-    val lyricAnimFraction = remember { Animatable(0f) }
+    val lyricAnimFraction = remember { Animatable(1f) }
     LaunchedEffect(showDetail, sheetExpanded) {
         // Keep the measured sheet endpoint stable while its shared artwork owns motion.
         if (sheetExpanded) {
@@ -315,18 +321,22 @@ fun AppleMusicPlayer(
         )
         val normalSize = normalBounds.width
 
-        // C. Header (Top Left Small)
+        // Lyrics retain a real, smaller vinyl; only the queue uses the 68dp cover slot.
+        val lyricDiscSize = minOf(
+            with(density) { VinylDimensions.discSize.toPx() }, maxWidthPx * 0.34f,
+        )
         val headerSize = with(density) { AppleMusicDimensions.headerSize.toPx() }
         val headerTop = topSafeArea + with(density) { AppleMusicDimensions.headerTopInset.toPx() }
-        val lyricViewportTop = headerTop + headerSize - with(density) { 2.dp.toPx() }
+        val lyricViewportTop = headerTop + lyricDiscSize + with(density) { 18.dp.toPx() }
         val headerStart = with(density) { AppleMusicDimensions.headerInset.toPx() }
         val headerRadius = with(density) { AppleMusicDimensions.headerCorner.toPx() }
-        val lyricHeaderBounds = Rect(headerStart, headerTop, headerStart + headerSize, headerTop + headerSize)
+        val lyricHeaderBounds = Rect(headerStart, headerTop, headerStart + lyricDiscSize, headerTop + lyricDiscSize)
+        val queueHeaderBounds = Rect(headerStart, headerTop, headerStart + headerSize, headerTop + headerSize)
         // Keep layout reads in the consuming layer, including during cover crossfades.
         val queueTarget = {
             val position = queueHeaderPosition?.value ?: PlayerQueueHeaderPosition(0f, 0f)
             appleMusicQueueArtworkTarget(
-                lyricHeaderBounds.translate(Offset(0f, position.top)),
+                queueHeaderBounds.translate(Offset(0f, position.top)),
                 headerTop,
                 headerTop + position.viewportHeight,
             )
@@ -346,17 +356,18 @@ fun AppleMusicPlayer(
         val infoRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         val actionsGapPx = with(density) { 0.dp.toPx() }
         val albumInsetPx = normalBounds.right + with(density) { VinylDimensions.infoSideGap.toPx() }
-        val headerTextLeft = headerStart + headerSize + with(density) { 12.dp.toPx() }
+        val detailHeaderSize = androidx.compose.ui.util.lerp(lyricDiscSize, headerSize, queueHeaderFraction.value)
+        val headerTextLeft = headerStart + detailHeaderSize + with(density) { 12.dp.toPx() }
         val headerTextOrigin = {
             Offset(
                 headerTextLeft + if (infoRtl) headerActionsSize.width + actionsGapPx else 0f,
-                metadataHeaderTop() + (headerSize - headerTextSize.height) / 2f,
+                metadataHeaderTop() + (detailHeaderSize - headerTextSize.height) / 2f,
             )
         }
         val headerActionsOrigin = {
             Offset(
                 if (infoRtl) headerTextLeft else maxWidthPx - headerStart - headerActionsSize.width,
-                metadataHeaderTop() + (headerSize - headerActionsSize.height) / 2f,
+                metadataHeaderTop() + (detailHeaderSize - headerActionsSize.height) / 2f,
             )
         }
         val albumTextOrigin = {
@@ -367,7 +378,7 @@ fun AppleMusicPlayer(
         }
         val albumActionsOrigin = {
             if (showAlbumInfo) {
-                Offset(if (infoRtl) albumInsetPx else maxWidthPx - albumInsetPx - albumActionsSize.width,
+                Offset(if (infoRtl) albumInsetPx else maxWidthPx - with(density) { AppleMusicDimensions.albumInfoInset.toPx() } - albumActionsSize.width,
                     albumTop + (albumRowSize.height - albumActionsSize.height) / 2f)
             } else headerActionsOrigin()
         }
@@ -377,7 +388,8 @@ fun AppleMusicPlayer(
         val artworkLayoutSize = normalSize.roundToInt().coerceAtLeast(1)
         val artworkFrame = {
             appleMusicArtworkFrame(
-                normalBounds, headerBounds(), normalRadius, headerRadius, normalShadow,
+                normalBounds, headerBounds(), normalRadius,
+                androidx.compose.ui.util.lerp(lyricDiscSize / 2f, headerRadius, queueHeaderFraction.value), normalShadow,
                 if (currentExpanded.value) animatedPlaybackCoverScale.value else if (currentPlaying.value) 1f else 0.75f,
                 lyricAnimFraction.value,
             )
@@ -684,7 +696,7 @@ fun AppleMusicPlayer(
                             .align(AbsoluteAlignment.TopLeft)
                             .absoluteOffset { IntOffset(headerTextLeft.roundToInt(), headerTop.roundToInt()) }
                             .width(screenWidth - with(density) { headerTextLeft.toDp() } - AppleMusicDimensions.headerInset)
-                            .height(AppleMusicDimensions.headerSize)
+                            .height(with(density) { detailHeaderSize.toDp() })
                             .playerInfoVisibility(headerInfoVisible && !inlineHeaderVisible)
                             .graphicsLayer { alpha = headerArtworkOpacity() },
                         contentAlignment = Alignment.CenterStart,
@@ -722,7 +734,7 @@ fun AppleMusicPlayer(
                             textModifier = Modifier.playerInfoMotion(
                                 headerInfoAlpha, lyricProgress, albumTextOrigin, headerTextOrigin, false,
                                 placementOrigin = {
-                                    Offset(headerTextOrigin().x, headerTop + (headerSize - headerTextSize.height) / 2f)
+                                    Offset(headerTextOrigin().x, headerTop + (detailHeaderSize - headerTextSize.height) / 2f)
                                 },
                                 layerOutsets = if (infoRtl) {
                                     LayerOutsets(right = AppleMusicDimensions.headerMarqueeEdgeWidth)
@@ -731,7 +743,7 @@ fun AppleMusicPlayer(
                             actionsModifier = Modifier.playerInfoMotion(
                                 headerInfoAlpha, lyricProgress, albumActionsOrigin, headerActionsOrigin, false,
                                 placementOrigin = {
-                                    Offset(headerActionsOrigin().x, headerTop + (headerSize - headerActionsSize.height) / 2f)
+                                    Offset(headerActionsOrigin().x, headerTop + (detailHeaderSize - headerActionsSize.height) / 2f)
                                 },
                             ),
                             modifier = Modifier.wrapContentHeight(unbounded = true),
@@ -771,7 +783,7 @@ fun AppleMusicPlayer(
                                     page = if (showLyrics) AppleMusicPlayerPage.Artwork else AppleMusicPlayerPage.Lyrics
                                 },
                                 onPlaylistClick = {
-                                    if (showQueue) page = AppleMusicPlayerPage.Artwork
+                                    if (showQueue) page = AppleMusicPlayerPage.Lyrics
                                     else overlayHandler.showPlaylist()
                                 },
                                 onSleepTimerClick = { overlayHandler.showSleepTimer() },
@@ -851,7 +863,9 @@ fun AppleMusicPlayer(
                     }
                     val painter = sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
                         ?: retainedPainter
-                    val vinylFraction = VinylMotion.vinylFraction(artworkFrame().bounds.width, normalSize)
+                    // Page transition affects shape/opacity, never angular phase.
+                    // The lyrics header is a full black record, not a faded square cover.
+                    val vinylFraction = 1f - lyricAnimFraction.value * queueHeaderFraction.value
                     VinylArtworkContent(painter, vinylRotation, vinylNeedle, vinylFraction, Modifier.fillMaxSize())
                 }
             }

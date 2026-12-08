@@ -135,7 +135,7 @@ private val RecommendBaseColor = Color(0xFF111114)
 
 /**
  * 余音「推荐」：仿汽水音乐的全屏单曲推荐流。每页一首歌，上滑下一首、下滑上一首，停稳即播放；
- * 点封面打开现有全屏播放界面。播放走现有 PlayerConnection/ListQueue，不另写播放器。
+ * 页面直接显示左上黑胶和同步歌词；点黑胶可打开完整播放界面。播放仍走现有 PlayerConnection/ListQueue。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -507,6 +507,7 @@ private fun RecommendPager(
                 RecommendPage(
                     item = item,
                     playing = ownsPlayback && isPlaying,
+                    active = active && isCurrent,
                     liked = active && (like as? Resource.Success)?.data == true,
                     canLike = active && canLike,
                     bottomPadding = bottomPadding,
@@ -543,6 +544,7 @@ private class BoundsHolder { var rect: Rect = Rect.Zero }
 private fun RecommendPage(
     item: MediaMetadata,
     playing: Boolean,
+    active: Boolean,
     liked: Boolean,
     canLike: Boolean,
     bottomPadding: Dp,
@@ -554,56 +556,18 @@ private fun RecommendPage(
     progressPlayer: PlayerConnection?,
     accent: Color?,
 ) {
-    val context = LocalContext.current
-    val cover = remember(item.coverUrl) {
-        ImageRequest.Builder(context).data(item.coverUrl.ifBlank { null }).size(720).build()
-    }
     val moreBounds = remember { BoundsHolder() }
-    val artists = remember(item) { item.artists.joinToString(" / ") { it.name } }
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .padding(start = 28.dp, end = 28.dp, top = 64.dp, bottom = bottomPadding + 12.dp),
     ) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val side = if (maxWidth < maxHeight) maxWidth else maxHeight
-            val coverInteraction = remember { MutableInteractionSource() }
-            AsyncImage(
-                model = cover,
-                contentDescription = stringResource(R.string.recommend_open_player),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(side)
-                    .pressScale(coverInteraction, 0.97f)
-                    .clip(ContinuousRoundedRectangle(18.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .clickable(interactionSource = coverInteraction, indication = null, onClick = onCover),
-            )
-        }
-        Spacer(Modifier.height(22.dp))
-        // 余音：Spotify 式字体层级——大号粗体标题、略收字距，副标题弱化为次要信息。
-        Text(
-            text = item.title,
-            color = Color.White,
-            fontSize = 24.sp,
-            lineHeight = 30.sp,
-            letterSpacing = (-0.3).sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+        RecommendVinylLyrics(
+            item = item, player = progressPlayer, playing = playing, active = active,
+            onOpenPlayer = onCover, onPlay = onPlayPause,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         )
-        if (artists.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = artists,
-                color = Color.White.copy(alpha = 0.66f),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
         Spacer(Modifier.height(16.dp))
         if (progressPlayer != null) RecommendProgress(progressPlayer, accent ?: Color.White.copy(alpha = 0.9f)) else Spacer(Modifier.fillMaxWidth().height(3.dp))
         Spacer(Modifier.height(16.dp))
