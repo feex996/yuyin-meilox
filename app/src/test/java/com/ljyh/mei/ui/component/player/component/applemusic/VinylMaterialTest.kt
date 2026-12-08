@@ -49,6 +49,8 @@ class VinylMaterialTest {
         assertFalse(text.contains("drawArc("))
         assertFalse(text.contains("Bitmap.createBitmap"))
         assertFalse(text.contains("decodeResource("))
+        // Image(Painter, ...) does not accept the bitmap-only filterQuality parameter.
+        assertFalse(text.contains("filterQuality ="))
     }
 
     @Test fun darkArtworkHostDoesNotExposeThePreviousPaleSurfaceVariantHalo() {

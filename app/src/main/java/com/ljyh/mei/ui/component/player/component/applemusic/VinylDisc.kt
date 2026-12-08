@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.res.painterResource
@@ -122,13 +121,11 @@ internal fun VinylArtworkContent(
             )
             onDrawBehind { drawCircle(softShadow, radius = radius) }
         }) {
-            Image(surface, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-                filterQuality = FilterQuality.High)
+            Image(surface, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             Box(Modifier.align(Alignment.Center).fillMaxSize(VinylMotion.ART_FRACTION)
                 .graphicsLayer { rotationZ = rotation.value }.clip(CircleShape)) {
                 if (painter != null) {
-                    Image(painter, "Album label", Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.High)
+                    Image(painter, "Album label", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
                     Canvas(Modifier.fillMaxSize()) {
                         drawCircle(Brush.radialGradient(listOf(Color(0xFF4A5159), Color(0xFF23272C))))
@@ -144,8 +141,7 @@ internal fun VinylArtworkContent(
                         style = Stroke(width = size.minDimension * 0.012f))
                 }
             }
-            Image(reflection, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-                filterQuality = FilterQuality.High)
+            Image(reflection, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             Canvas(Modifier.fillMaxSize()) {
                 val r = size.minDimension / 2f
                 // A recessed spindle hole, not a bright decorative dot.
