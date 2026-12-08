@@ -52,6 +52,7 @@ jobs:
           --tests '*.HomeRepositoryTest'
           --tests '*.PlaylistContentTest'
           --tests '*.VinylMotionTest'
+          --tests '*.VinylMaterialTest'
           --tests '*.VinylPlayerEntryTest'
           --tests '*.AppleMusicArtworkMotionTest'
           --tests '*.AppleMusicPlaybackMotionTest'
@@ -82,7 +83,7 @@ jobs:
           export KS_PASS="$(python3 -c 'import pathlib,re; print(re.search(r"--ks-pass pass:([^\s]+)", pathlib.Path(".github/workflows/yuyin.yml").read_text()).group(1))')"
           "$bt/apksigner" sign --ks signing/yuyin-release.p12 --ks-type PKCS12 \
             --ks-pass env:KS_PASS --ks-key-alias yuyin \
-            --out deliverables/yuyin-1.55.4-vinyl-lyrics.apk aligned.apk
+            --out deliverables/yuyin-1.55.5-vinyl-material.apk aligned.apk
           unset KS_PASS
           "$bt/apksigner" verify --verbose --print-certs deliverables/*.apk | tee deliverables/signature-verification.txt
           "$bt/zipalign" -c -p 4 deliverables/*.apk

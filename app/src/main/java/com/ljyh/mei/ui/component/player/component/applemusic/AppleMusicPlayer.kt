@@ -856,7 +856,9 @@ fun AppleMusicPlayer(
                             }
                             else Modifier.clearAndSetSemantics { },
                         )
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        // The material owns its edge; a surfaceVariant background
+                        // exposed a pale plastic-looking halo around the dark vinyl.
+                        .background(Color(0xFF0A0C0F))
                 ) { currentCoverUrl ->
                     val retainedPainter = remember(currentCoverUrl) {
                         sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
