@@ -1597,7 +1597,7 @@ class SourceResolutionTest {
     }
     private fun resolver(providers: List<MusicProvider>, settings: SourceSettings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf("a", "b", "c"))) = PlaybackResolver(ProviderRegistry(providers), { settings })
 
-    @Test fun originalSuccessStopsFallbackAndPreservesIdentity() = runTest {
+    @Test fun originalSuccessStopsFallbackAndPreservesIdentity() = runBlocking {
         val origin = Provider("original", original)
         val a = Provider("a", track("a"))
         val result = resolver(listOf(origin, a)).resolve(original, "standard")
@@ -1605,7 +1605,7 @@ class SourceResolutionTest {
         assertEquals(original.ref, result.resolvedTrackRef)
         assertEquals(0, a.calls)
     }
-    @Test fun failuresFollowOrderStopOnSuccessAndKeepOrigin() = runTest {
+    @Test fun failuresFollowOrderStopOnSuccessAndKeepOrigin() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
         val a = Provider("a", track("a"), SourceErrorCode.TIMEOUT)
         val b = Provider("b", track("b"))
@@ -1616,7 +1616,7 @@ class SourceResolutionTest {
         assertEquals("b", result.resolvedTrackRef.providerId)
         assertEquals(0, c.calls)
     }
-    @Test fun incompleteSearchSummariesCanUseVerifiedTrackDetailsForMatching() = runTest {
+    @Test fun incompleteSearchSummariesCanUseVerifiedTrackDetailsForMatching() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
         val complete = track("a")
         var detailCalls = 0
@@ -1634,7 +1634,7 @@ class SourceResolutionTest {
         assertEquals(1, a.calls)
     }
 
-    @Test fun completeSearchMatchesDoNotSpendDetailRequestsOnIncompleteCandidates() = runTest {
+    @Test fun completeSearchMatchesDoNotSpendDetailRequestsOnIncompleteCandidates() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
         val complete = track("a")
         val a = object : Provider("a", complete) {
@@ -1647,7 +1647,7 @@ class SourceResolutionTest {
         assertEquals(1, a.calls)
     }
 
-    @Test fun candidateDetailsCannotBypassIdentityRecordingOrMissingEvidenceChecks() = runTest {
+    @Test fun candidateDetailsCannotBypassIdentityRecordingOrMissingEvidenceChecks() = runBlocking {
         val complete = track("a")
         for (detail in listOf(
             complete.copy(ref = TrackRef("a", "wrong")),
@@ -1675,7 +1675,7 @@ class SourceResolutionTest {
         }
     }
 
-    @Test fun metadataHydrationIsBoundedAndSkipsWeakSearchCandidates() = runTest {
+    @Test fun metadataHydrationIsBoundedAndSkipsWeakSearchCandidates() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
         val complete = track("a")
         val incomplete = (1..6).map { complete.copy(ref = TrackRef("a", "candidate-$it"), durationMs = 0) }
@@ -1700,7 +1700,7 @@ class SourceResolutionTest {
         assertEquals(0, a.calls)
     }
 
-    @Test fun aFailedDetailDoesNotDiscardOtherCompleteOrHydratedCandidates() = runTest {
+    @Test fun aFailedDetailDoesNotDiscardOtherCompleteOrHydratedCandidates() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
         val complete = track("a")
         val failed = complete.copy(ref = TrackRef("a", "failed"), durationMs = 0)
@@ -1722,7 +1722,7 @@ class SourceResolutionTest {
         assertEquals(1, a.calls)
     }
 
-    @Test fun failedOriginMetadataHydrationKeepsSearchAndExistingIsrcEvidence() = runTest {
+    @Test fun failedOriginMetadataHydrationKeepsSearchAndExistingIsrcEvidence() = runBlocking {
         val incompleteOrigin = original.copy(durationMs = 0, isrc = "USABC2600001")
         var originDetailCalls = 0
         val origin = object : Provider("original", incompleteOrigin, SourceErrorCode.UNAVAILABLE) {
@@ -1746,7 +1746,7 @@ class SourceResolutionTest {
         assertEquals(1, searchCalls)
     }
 
-    @Test fun failedCandidateMetadataKeepsItsCauseAndDoesNotCacheAFalseMiss() = runTest {
+    @Test fun failedCandidateMetadataKeepsItsCauseAndDoesNotCacheAFalseMiss() = runBlocking {
         for (code in listOf(SourceErrorCode.VERIFICATION_REQUIRED, SourceErrorCode.AUTH_REQUIRED,
             SourceErrorCode.AUTH_EXPIRED, SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT,
             SourceErrorCode.INVALID_RESPONSE, SourceErrorCode.PERMISSION_DENIED)) {
@@ -1773,7 +1773,7 @@ class SourceResolutionTest {
         }
     }
 
-    @Test fun strictHydratedMatchDoesNotWaitForAnotherOptionalDetail() = runTest {
+    @Test fun strictHydratedMatchDoesNotWaitForAnotherOptionalDetail() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
         val complete = track("a")
         val first = complete.copy(ref = TrackRef("a", "first"), durationMs = 0)
@@ -1794,7 +1794,7 @@ class SourceResolutionTest {
         assertEquals(1, a.calls)
     }
 
-    @Test fun failedOriginMetadataKeepsItsCauseWhenNoFallbackCanMatch() = runTest {
+    @Test fun failedOriginMetadataKeepsItsCauseWhenNoFallbackCanMatch() = runBlocking {
         for (code in listOf(SourceErrorCode.VERIFICATION_REQUIRED, SourceErrorCode.AUTH_REQUIRED,
             SourceErrorCode.AUTH_EXPIRED, SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)) {
             val incompleteOrigin = original.copy(durationMs = 0)
@@ -1822,7 +1822,7 @@ class SourceResolutionTest {
         }
     }
 
-    @Test fun metadataHydrationPropagatesCancellationAndRuntimeFailures() = runTest {
+    @Test fun metadataHydrationPropagatesCancellationAndRuntimeFailures() = runBlocking {
         for (failure in listOf(
             CancellationException("Cancelled metadata lookup"),
             SourceException(SourceErrorCode.CANCELLED),
@@ -1852,26 +1852,26 @@ class SourceResolutionTest {
         }
     }
 
-    @Test fun disabledFallbackNeverCallsOtherSources() = runTest {
+    @Test fun disabledFallbackNeverCallsOtherSources() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.AUTH_EXPIRED)
         val a = Provider("a", track("a"))
         try { resolver(listOf(origin, a), SourceSettings()).resolve(original, "standard"); fail() }
         catch (error: PlaybackResolutionException) { assertEquals(SourceErrorCode.AUTH_EXPIRED, error.attempts.single().error) }
         assertEquals(0, a.calls)
     }
-    @Test fun duplicateSourcesAreAttemptedOnce() = runTest {
+    @Test fun duplicateSourcesAreAttemptedOnce() = runBlocking {
         val a = Provider("a", track("a"), SourceErrorCode.UNAVAILABLE)
         try { resolver(listOf(a), SourceSettings(true, true, listOf("a", "a", "a"))).resolve(original, "standard"); fail() }
         catch (_: PlaybackResolutionException) { assertEquals(1, a.calls) }
     }
-    @Test fun orderCanPrecedeOriginalWhenExplicitlyConfigured() = runTest {
+    @Test fun orderCanPrecedeOriginalWhenExplicitlyConfigured() = runBlocking {
         val origin = Provider("original", original)
         val a = Provider("a", track("a"))
         val result = resolver(listOf(origin, a), SourceSettings(true, false, listOf("a"))).resolve(original, "standard")
         assertEquals("a", result.actualAudioProviderId)
         assertEquals(0, origin.calls)
     }
-    @Test fun originalCallbackCompletesItsQualityLadderBeforeCrossSource() = runTest {
+    @Test fun originalCallbackCompletesItsQualityLadderBeforeCrossSource() = runBlocking {
         val origin = Provider("original", original)
         val a = Provider("a", track("a"))
         val attempted = mutableListOf<String>()
@@ -1883,7 +1883,7 @@ class SourceResolutionTest {
         assertEquals("standard", result.resource.quality)
         assertEquals(0, a.calls)
     }
-    @Test fun unavailableRuntimeStopsProviderFallbackAndDoesNotCacheTheFailure() = runTest {
+    @Test fun unavailableRuntimeStopsProviderFallbackAndDoesNotCacheTheFailure() = runBlocking {
         val origin = Provider("original", original)
         val alternate = Provider("a", track("a"))
         val resolver = resolver(listOf(origin, alternate))
@@ -1909,7 +1909,7 @@ class SourceResolutionTest {
         assertEquals(0, alternate.calls)
         assertEquals(SourceErrorCode.UNAVAILABLE, resolver.lastAttempts.value.single().error)
     }
-    @Test fun ordinaryUnavailableResourceStillAllowsConfiguredProviderFallback() = runTest {
+    @Test fun ordinaryUnavailableResourceStillAllowsConfiguredProviderFallback() = runBlocking {
         val origin = Provider("original", original)
         val alternate = Provider("a", track("a"))
         val result = resolver(listOf(origin, alternate)).resolve(original, "exhigh", originalResolver = {
@@ -1921,7 +1921,7 @@ class SourceResolutionTest {
         assertEquals(1, alternate.calls)
     }
 
-    @Test fun optInCanResolveAnAlternateRecordingWithinTheOriginalSource() = runTest {
+    @Test fun optInCanResolveAnAlternateRecordingWithinTheOriginalSource() = runBlocking {
         val alternate = original.copy(ref = TrackRef(original.ref.providerId, "live-1"), title = "Song (Live)", durationMs = 213_000)
         val origin = Provider("original", alternate)
         val unavailable: suspend () -> AudioResource = { throw SourceException(SourceErrorCode.UNAVAILABLE) }
@@ -1962,7 +1962,7 @@ class SourceResolutionTest {
         }
     }
 
-    @Test fun finalNetworkAndTimeoutCausesRemainAvailableToPlaybackRecovery() = runTest {
+    @Test fun finalNetworkAndTimeoutCausesRemainAvailableToPlaybackRecovery() = runBlocking {
         for (code in listOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)) {
             val origin = Provider("original", original)
             val failure = SourceException(code)
@@ -1977,13 +1977,13 @@ class SourceResolutionTest {
             }
         }
     }
-    @Test fun cancellationDoesNotBecomeFallbackFailure() = runTest {
+    @Test fun cancellationDoesNotBecomeFallbackFailure() = runBlocking {
         val origin = Provider("original", original)
         val a = Provider("a", track("a"))
         try { resolver(listOf(origin, a)).resolve(original, "standard", originalResolver = { throw CancellationException() }); fail() }
         catch (_: CancellationException) { assertEquals(0, a.calls) }
     }
-    @Test fun timeoutIsBoundedAndContinues() = runTest {
+    @Test fun timeoutIsBoundedAndContinues() = runBlocking {
         val origin = Provider("original", original)
         val a = Provider("a", track("a"))
         val resolver = PlaybackResolver(ProviderRegistry(listOf(origin, a)), { SourceSettings(true, true, listOf("a")) }, 100)
@@ -1991,13 +1991,13 @@ class SourceResolutionTest {
         assertEquals(SourceErrorCode.TIMEOUT, result.attempts.first().error)
         assertEquals("a", result.actualAudioProviderId)
     }
-    @Test fun repeatedConcurrentRequestsShareTheSuccessfulResolution() = runTest {
+    @Test fun repeatedConcurrentRequestsShareTheSuccessfulResolution() = runBlocking {
         val origin = Provider("original", original)
         val resolver = resolver(listOf(origin))
         coroutineScope { List(5) { async { resolver.resolve(original, "standard") } }.awaitAll() }
         assertEquals(1, origin.calls)
     }
-    @Test fun rejectedActualBytesNeverResolveAgain() = runTest {
+    @Test fun rejectedActualBytesNeverResolveAgain() = runBlocking {
         val origin = Provider("original", original)
         val a = Provider("a", track("a"))
         val resolver = resolver(listOf(origin, a))
@@ -2021,7 +2021,7 @@ class SourceResolutionTest {
         assertTrue(ranked.all { it.confidence >= TrackMatcher.ACCEPT_THRESHOLD })
         assertNull(matcher.automatic(ranked))
     }
-    @Test fun manualMatchesAndPerTrackDisableArePersistablePolicyInputs() = runTest {
+    @Test fun manualMatchesAndPerTrackDisableArePersistablePolicyInputs() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
         val a = Provider("a", track("a", "User-selected alternate"))
         val mappingKey = TrackRefCodec.encode(original.ref) + "|a"
@@ -2049,7 +2049,7 @@ class SourceResolutionTest {
         catch (error: SourceException) { assertEquals(SourceErrorCode.UNSUPPORTED, error.code) }
     }
 
-    @Test fun parentTimeoutStopsInsteadOfTryingAnotherProvider() = runTest {
+    @Test fun parentTimeoutStopsInsteadOfTryingAnotherProvider() = runBlocking {
         val origin = Provider("original", original)
         val alternate = Provider("a", track("a"))
         val resolver = resolver(listOf(origin, alternate))
@@ -2063,7 +2063,7 @@ class SourceResolutionTest {
         assertTrue(resolver.lastAttempts.value.isEmpty())
     }
 
-    @Test fun invalidationPreventsOldAccountRequestFromPublishingOrCaching() = runTest {
+    @Test fun invalidationPreventsOldAccountRequestFromPublishingOrCaching() = runBlocking {
         val origin = Provider("original", original)
         val resolver = resolver(listOf(origin))
         val entered = CompletableDeferred<Unit>()
@@ -2134,7 +2134,7 @@ class SourceResolutionTest {
         assertEquals(2, singleCalls)
     }
 
-    @Test fun manualBindingRejectsAProviderReturningAnotherTrack() = runTest {
+    @Test fun manualBindingRejectsAProviderReturningAnotherTrack() = runBlocking {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
         val alternate = Provider("a", track("a"))
         val selected = TrackRef("a", "another-track")
