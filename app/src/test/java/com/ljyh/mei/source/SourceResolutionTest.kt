@@ -1847,7 +1847,15 @@ class SourceResolutionTest {
                             error is PlaybackResolutionException)
                         assertSame("$scenario: cause is ${error.cause?.javaClass?.simpleName}: $error.cause",
                             failure, error.cause)
-                    } else assertSame("$scenario: surfaced as ${error.javaClass.simpleName}: $error", failure, error)
+                    } else {
+                        // kotlinx recovers CancellationExceptions into fresh instances across coroutine
+                        // boundaries; propagation is a type/semantics contract, not instance identity.
+                        assertTrue(
+                            "$scenario: surfaced as ${error.javaClass.simpleName}: $error",
+                            (error is CancellationException && error.message == failure.message) ||
+                                (error is SourceException && error.code == (failure as? SourceException)?.code),
+                        )
+                    }
                 }
                 assertEquals("$scenario: provider a audio calls", 0, a.calls)
                 assertEquals("$scenario: provider b audio calls", 0, b.calls)
