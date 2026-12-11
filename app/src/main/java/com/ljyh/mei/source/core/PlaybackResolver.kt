@@ -237,6 +237,9 @@ class PlaybackResolver(
                         if (!isActive) return@launch
                         AttemptOutcome.Abort(cancelled)
                     } catch (error: Throwable) { AttemptOutcome.Abort(error) }
+                    // 取消或运行时不可用会立即终止整轮竞速；同时撤掉尚未到期的对冲计时，
+                    // 避免慢调度下下一个源在对冲窗口里被抢先启动。
+                    if (outcome is AttemptOutcome.Abort) raceJob.cancel()
                     outcomes.trySend(outcome)
                 }
                 if (launched < entries.size) raceScope.launch {
