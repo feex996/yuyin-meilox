@@ -48,12 +48,30 @@ jobs:
         with:
           gradle-version: current
 
-      - name: Test bundled NetEase playback recovery
-        run: node --test scripts/test-netease-playback.cjs
+      - name: Test bundled source playback recovery
+        run: >-
+          node --test
+          scripts/test-netease-playback.cjs
+          scripts/test-qq-playback.cjs
+          scripts/test-gd-playback.cjs
 
-      - name: Test source request deadlines and cancellation
+      - name: Test playback failures, recording matching and request deadlines
         run: >-
           gradle :app:testDebugUnitTest
+          --tests '*.PlaybackSourceFailureTest'
+          --tests '*.PlaybackQualityRecoveryTest'
+          --tests '*.SourceResolutionTest.incompleteSearchSummariesCanUseVerifiedTrackDetailsForMatching'
+          --tests '*.SourceResolutionTest.completeSearchMatchesDoNotSpendDetailRequestsOnIncompleteCandidates'
+          --tests '*.SourceResolutionTest.candidateDetailsCannotBypassIdentityRecordingOrMissingEvidenceChecks'
+          --tests '*.SourceResolutionTest.metadataHydrationIsBoundedAndSkipsWeakSearchCandidates'
+          --tests '*.SourceResolutionTest.aFailedDetailDoesNotDiscardOtherCompleteOrHydratedCandidates'
+          --tests '*.SourceResolutionTest.failedOriginMetadataHydrationKeepsSearchAndExistingIsrcEvidence'
+          --tests '*.SourceResolutionTest.failedCandidateMetadataKeepsItsCauseAndDoesNotCacheAFalseMiss'
+          --tests '*.SourceResolutionTest.strictHydratedMatchDoesNotWaitForAnotherOptionalDetail'
+          --tests '*.SourceResolutionTest.failedOriginMetadataKeepsItsCauseWhenNoFallbackCanMatch'
+          --tests '*.SourceResolutionTest.metadataHydrationPropagatesCancellationAndRuntimeFailures'
+          --tests '*.SourceResolutionTest.matchingRejectsVersionsCoversAndMissingRecordingAgreement'
+          --tests '*.SourceResolutionTest.matchingAcceptsDuplicateRecordingsButKeepsDistinctCloseCandidatesAmbiguous'
           --tests '*.ScriptPluginPolicyTest.requestTimeoutMsAcceptsOnlyBoundedJsonIntegersAndDefaultsToFifteenSeconds'
           --tests '*.ScriptPluginPolicyTest.selectedApiAdmissionDeadlineExpiresAtFourSecondsWithoutAddingPermits'
           --tests '*.ScriptPluginPolicyTest.apiAdmissionHasAnEndToEndDeadlineAndCallerCancellationDoesNotConsumeASlot'

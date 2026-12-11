@@ -252,6 +252,8 @@ class MusicService : MediaLibraryService(),
      */
     @Volatile private var smoothQualityCap = false
     private var sourceRecoveryJob: Job? = null
+    /** 换源释放旧脚本源的时刻；窗口内的 CANCELLED 是换源自取消噪声，不当作用户取消。 */
+    private var lastSourceSwapElapsedMs = 0L
     private var sourceRecoveryMediaId: String? = null
     private var sourceRecoveryEntryId: String? = null
     private var sourceRecoveryAttempts = 0
@@ -970,6 +972,7 @@ class MusicService : MediaLibraryService(),
         resetPlaybackSourcesForQualityChange()
         isRefreshingPlaybackSource = true
         try {
+            lastSourceSwapElapsedMs = SystemClock.elapsedRealtime()
             player.refreshMediaItemSource(index, refreshQueuedSources)
             player.seekTo(index, positionMs)
             player.prepare()
@@ -2016,6 +2019,19 @@ class MusicService : MediaLibraryService(),
             resource?.uri?.toUri()?.host,
         )
 
+        val sourceFailure = playbackSourceFailure(error.cause)
+        if (sourceFailure == PlaybackSourceFailure.CANCELLED) {
+            // 换源恢复会释放旧脚本源，其飞行中的加载随后抛出的 CANCELLED 只是换源噪声；
+            // 吞掉它，避免误取消刚完成的恢复并把已续播的歌曲按停。
+            if (SystemClock.elapsedRealtime() - lastSourceSwapElapsedMs < SOURCE_SWAP_CANCEL_GRACE_MS) {
+                Timber.tag("MusicService").d("Ignored self-cancelled source error right after a source swap")
+                return
+            }
+            sourceRecoveryJob?.cancel()
+            sourceRecoveryJob = null
+            pauseFailedPlayback()
+            return
+        }
         val stalled = shouldRecoverStalledPlayback(error.errorCode, error.cause)
         if (stalled) {
             val stuck = generateSequence(error.cause) { it.cause }.take(16)
@@ -2085,24 +2101,28 @@ class MusicService : MediaLibraryService(),
                 if (scheduleSourceRecovery(preserveCache = true)) return
                 if (mediaUriProvider.rejectCurrentSource(mediaId) && scheduleSourceRecovery(qualityFallback = true)) return
             }
-            val fromQq = mediaId?.let { runCatching { com.ljyh.mei.source.api.TrackRefCodec.decode(it)?.providerId }.getOrNull() } == "qqmusic"
-            skipFailedTrack(when {
-                noSource && fromQq -> "这首 QQ 音乐歌曲需要登录，其他音源也没找到"
-                noSource -> "各音源都没找到这首歌"
-                else -> "当前歌曲暂无可用音源"
-            })
+            val reason = when (sourceFailure) {
+                // Unreachable: CANCELLED returns early above; kept for when-exhaustiveness.
+                PlaybackSourceFailure.CANCELLED -> return
+                PlaybackSourceFailure.VERIFICATION_REQUIRED -> R.string.playback_source_verification_required
+                PlaybackSourceFailure.NETWORK -> R.string.playback_source_network_failed
+                PlaybackSourceFailure.AUTHENTICATION -> R.string.playback_source_authentication_required
+                PlaybackSourceFailure.SOURCE_ERROR -> R.string.playback_source_failed
+                PlaybackSourceFailure.NO_PLAYABLE_RESOURCE -> R.string.playback_source_no_resource
+            }
+            skipFailedTrack(getString(reason))
         } else {
             Toast.makeText(context, "播放出错: ${error.errorCodeName}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun pauseFailedPlayback(message: String) {
+    private fun pauseFailedPlayback(message: String? = null) {
         availableQualitiesJob?.cancel()
         availableQualitiesJob = null
         qualityGeneration++
         isLoadingMusicQualities.value = false
         player.pause()
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
 
     private fun scheduleSourceRecovery(
@@ -2264,6 +2284,8 @@ class MusicService : MediaLibraryService(),
         private const val MAX_SOURCE_RECOVERY_ATTEMPTS = 1
         private const val MAX_TEMPORARY_RECOVERY_ATTEMPTS = 2
         private const val TEMPORARY_RECOVERY_DELAY_MS = 1_000L
+        /** 换源释放旧源后，其加载取消错误可能迟到；该窗口内的 CANCELLED 视为换源自取消噪声。 */
+        private const val SOURCE_SWAP_CANCEL_GRACE_MS = 3_000L
         private const val STUCK_BUFFERING_TIMEOUT_MS = 20_000
         private const val STREAM_MIN_BUFFER_MS = 60_000
         private const val STREAM_MAX_BUFFER_MS = 150_000

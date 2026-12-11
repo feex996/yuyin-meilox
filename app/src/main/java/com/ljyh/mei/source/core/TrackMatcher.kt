@@ -27,6 +27,21 @@ class TrackMatcher {
         baseTitle(a.title) == baseTitle(b.title) && artistNames(a) == artistNames(b) && versions(a) == versions(b) &&
             a.durationMs > 0 && b.durationMs > 0 && kotlin.math.abs(a.durationMs - b.durationMs) <= 2_000
 
+    /** Search summaries may omit duration; hints only decide whether a bounded detail read is useful. */
+    internal fun needsMatchMetadata(origin: Track, candidate: Track): Boolean {
+        if (origin.durationMs <= 0 || candidate.durationMs > 0 ||
+            origin.explicit != candidate.explicit || versions(origin) != versions(candidate)) return false
+        val originIsrc = validIsrc(origin.isrc)
+        val candidateIsrc = validIsrc(candidate.isrc)
+        if (originIsrc != null && candidateIsrc != null && originIsrc != candidateIsrc) return false
+        val title = baseTitle(origin.title)
+        if (title.isBlank() || title != baseTitle(candidate.title)) return false
+        val artists = artistNames(origin)
+        val others = artistNames(candidate)
+        return artists.isNotEmpty() && others.isNotEmpty() &&
+            (artists.containsAll(others) || others.containsAll(artists))
+    }
+
     internal fun alternate(origin: Track, candidates: List<Track>): Track? {
         val title = alternateTitle(origin.title)
         val artists = artistNames(origin)

@@ -213,6 +213,7 @@ internal fun shouldRetryOnlinePlaybackSource(errorCode: Int): Boolean = when (er
 
 /** Shared runtime and network outages must not reject resources or advance the queue. */
 internal fun isTemporaryPlaybackFailure(errorCode: Int, cause: Throwable?): Boolean {
+    if (playbackSourceFailure(cause) == PlaybackSourceFailure.CANCELLED) return false
     // Script audio wraps HTTP failures as NETWORK while retaining the HTTP cause.
     if (generateSequence(cause) { it.cause }.take(16).any { it is HttpDataSource.InvalidResponseCodeException }) {
         return false
@@ -227,7 +228,11 @@ internal fun isTemporaryPlaybackFailure(errorCode: Int, cause: Throwable?): Bool
     if (chain.any { it is SourceRuntimeUnavailableException }) return true
     chain.filterIsInstance<PlaybackResolutionException>().firstOrNull()?.let { resolution ->
         val transient = setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)
-        return resolution.attempts.isNotEmpty() && resolution.attempts.all { it.error in transient }
+        if (resolution.attempts.isNotEmpty()) return resolution.attempts.all { it.error in transient }
+        // A runtime/transport failure can end resolution before the first attempt is recorded.
+        // Use the preserved cause rather than treating an empty ledger as a missing song.
+        return generateSequence(resolution.cause) { it.cause }.take(16)
+            .any { it is SourceException && it.code in transient }
     }
     return chain.any {
         it is SourceRuntimeUnavailableException ||

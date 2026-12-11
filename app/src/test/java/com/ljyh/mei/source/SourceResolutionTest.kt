@@ -1583,12 +1583,12 @@ class SourceResolutionTest {
     }
     private val original = track("original")
     private fun track(provider: String, title: String = "Song", duration: Long = 200_000) = Track(TrackRef(provider, "same:id/雪"), title, listOf(SourceArtist("Artist")), SourceAlbum("Album"), duration)
-    private class Provider(override val id: String, val candidate: Track, val failure: SourceErrorCode? = null) : MusicProvider, CatalogCapability, PlaybackCapability {
+    private open class Provider(override val id: String, val candidate: Track, val failure: SourceErrorCode? = null) : MusicProvider, CatalogCapability, PlaybackCapability {
         override val displayName = id
         override val capabilities = setOf(SourceCapability.SEARCH, SourceCapability.TRACK, SourceCapability.PLAYBACK)
         var calls = 0
         override suspend fun search(query: String, page: PageRequest) = SourcePage(listOf(candidate))
-        override suspend fun getTrack(ref: TrackRef) = candidate
+        override suspend fun getTrack(ref: TrackRef): Track? = candidate
         override suspend fun resolve(ref: TrackRef, requestedQuality: String): AudioResource {
             calls++
             failure?.let { throw SourceException(it) }
@@ -1616,6 +1616,242 @@ class SourceResolutionTest {
         assertEquals("b", result.resolvedTrackRef.providerId)
         assertEquals(0, c.calls)
     }
+    @Test fun incompleteSearchSummariesCanUseVerifiedTrackDetailsForMatching() = runTest {
+        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
+        val complete = track("a")
+        var detailCalls = 0
+        val a = object : Provider("a", complete.copy(durationMs = 0)) {
+            override suspend fun getTrack(ref: TrackRef): Track {
+                detailCalls++
+                assertEquals(complete.ref, ref)
+                return complete
+            }
+        }
+        val result = resolver(listOf(origin, a)).resolve(original, "standard")
+        assertEquals(original.ref, result.originTrackRef)
+        assertEquals(complete.ref, result.resolvedTrackRef)
+        assertEquals(1, detailCalls)
+        assertEquals(1, a.calls)
+    }
+
+    @Test fun completeSearchMatchesDoNotSpendDetailRequestsOnIncompleteCandidates() = runTest {
+        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
+        val complete = track("a")
+        val a = object : Provider("a", complete) {
+            override suspend fun search(query: String, page: PageRequest) = SourcePage(listOf(
+                complete.copy(ref = TrackRef("a", "incomplete"), durationMs = 0), complete,
+            ))
+            override suspend fun getTrack(ref: TrackRef): Track? = error("A strict complete match needs no detail reads")
+        }
+        assertEquals(complete.ref, resolver(listOf(origin, a)).resolve(original, "standard").resolvedTrackRef)
+        assertEquals(1, a.calls)
+    }
+
+    @Test fun candidateDetailsCannotBypassIdentityRecordingOrMissingEvidenceChecks() = runTest {
+        val complete = track("a")
+        for (detail in listOf(
+            complete.copy(ref = TrackRef("a", "wrong")),
+            complete.copy(ref = TrackRef("foreign", complete.ref.trackId)),
+            complete.copy(title = "Song (Live)"),
+            complete.copy(artists = listOf(SourceArtist("Different artist"))),
+            complete.copy(durationMs = 230_000),
+            complete.copy(durationMs = 0),
+            complete.copy(explicit = true),
+        )) {
+            val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
+            var detailCalls = 0
+            val a = object : Provider("a", complete.copy(durationMs = 0)) {
+                override suspend fun getTrack(ref: TrackRef): Track {
+                    detailCalls++
+                    return detail
+                }
+            }
+            try {
+                resolver(listOf(origin, a)).resolve(original, "standard")
+                fail("Invalid or incomplete track details must not become a playback match: $detail")
+            } catch (_: PlaybackResolutionException) { }
+            assertEquals(1, detailCalls)
+            assertEquals(0, a.calls)
+        }
+    }
+
+    @Test fun metadataHydrationIsBoundedAndSkipsWeakSearchCandidates() = runTest {
+        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
+        val complete = track("a")
+        val incomplete = (1..6).map { complete.copy(ref = TrackRef("a", "candidate-$it"), durationMs = 0) }
+        val details = mutableListOf<TrackRef>()
+        val a = object : Provider("a", complete) {
+            override suspend fun search(query: String, page: PageRequest) = SourcePage(listOf(
+                complete.copy(ref = TrackRef("a", "wrong-title"), title = "Different song", durationMs = 0),
+                complete.copy(ref = TrackRef("a", "wrong-artist"), artists = listOf(SourceArtist("Different artist")), durationMs = 0),
+                complete.copy(ref = TrackRef("a", "live"), title = "Song (Live)", durationMs = 0),
+                complete.copy(ref = TrackRef("foreign", "foreign"), durationMs = 0),
+            ) + incomplete + incomplete)
+            override suspend fun getTrack(ref: TrackRef): Track? {
+                details += ref
+                return null
+            }
+        }
+        try {
+            resolver(listOf(origin, a)).resolve(original, "standard")
+            fail("Unverified summaries must not resolve")
+        } catch (_: PlaybackResolutionException) { }
+        assertEquals(incomplete.take(3).map { it.ref }, details)
+        assertEquals(0, a.calls)
+    }
+
+    @Test fun aFailedDetailDoesNotDiscardOtherCompleteOrHydratedCandidates() = runTest {
+        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
+        val complete = track("a")
+        val failed = complete.copy(ref = TrackRef("a", "failed"), durationMs = 0)
+        val working = complete.copy(ref = TrackRef("a", "working"), durationMs = 0)
+        val details = mutableListOf<TrackRef>()
+        val a = object : Provider("a", complete) {
+            override suspend fun search(query: String, page: PageRequest) = SourcePage(listOf(
+                failed, complete.copy(durationMs = original.durationMs + 2_500, album = SourceAlbum("")), working,
+            ))
+            override suspend fun getTrack(ref: TrackRef): Track {
+                details += ref
+                if (ref == failed.ref) throw SourceException(SourceErrorCode.VERIFICATION_REQUIRED)
+                return complete.copy(ref = ref)
+            }
+        }
+        val result = resolver(listOf(origin, a)).resolve(original, "standard")
+        assertEquals(working.ref, result.resolvedTrackRef)
+        assertEquals(listOf(failed.ref, working.ref), details)
+        assertEquals(1, a.calls)
+    }
+
+    @Test fun failedOriginMetadataHydrationKeepsSearchAndExistingIsrcEvidence() = runTest {
+        val incompleteOrigin = original.copy(durationMs = 0, isrc = "USABC2600001")
+        var originDetailCalls = 0
+        val origin = object : Provider("original", incompleteOrigin, SourceErrorCode.UNAVAILABLE) {
+            override suspend fun getTrack(ref: TrackRef): Track? {
+                originDetailCalls++
+                throw SourceException(SourceErrorCode.UNAVAILABLE)
+            }
+        }
+        var searchCalls = 0
+        val a = object : Provider("a", track("a").copy(isrc = incompleteOrigin.isrc)) {
+            override suspend fun search(query: String, page: PageRequest): SourcePage<Track> {
+                searchCalls++
+                assertEquals("Song Artist", query)
+                return super.search(query, page)
+            }
+        }
+        val result = resolver(listOf(origin, a)).resolve(incompleteOrigin, "standard")
+        assertEquals(a.candidate.ref, result.resolvedTrackRef)
+        assertEquals(incompleteOrigin.ref, result.originTrackRef)
+        assertEquals(1, originDetailCalls)
+        assertEquals(1, searchCalls)
+    }
+
+    @Test fun failedCandidateMetadataKeepsItsCauseAndDoesNotCacheAFalseMiss() = runTest {
+        for (code in listOf(SourceErrorCode.VERIFICATION_REQUIRED, SourceErrorCode.AUTH_REQUIRED,
+            SourceErrorCode.AUTH_EXPIRED, SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT,
+            SourceErrorCode.INVALID_RESPONSE, SourceErrorCode.PERMISSION_DENIED)) {
+            val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
+            val complete = track("a")
+            var detailCalls = 0
+            val a = object : Provider("a", complete.copy(durationMs = 0)) {
+                override suspend fun getTrack(ref: TrackRef): Track {
+                    detailCalls++
+                    if (detailCalls == 1) throw SourceException(code)
+                    return complete
+                }
+            }
+            val resolver = resolver(listOf(origin, a))
+            try {
+                resolver.resolve(original, "standard")
+                fail("A failed metadata lookup must not become a missing recording: $code")
+            } catch (error: PlaybackResolutionException) {
+                assertEquals(code, error.attempts.last().error)
+            }
+            assertEquals(0, a.calls)
+            assertEquals(complete.ref, resolver.resolve(original, "standard").resolvedTrackRef)
+            assertEquals(2, detailCalls)
+        }
+    }
+
+    @Test fun strictHydratedMatchDoesNotWaitForAnotherOptionalDetail() = runTest {
+        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
+        val complete = track("a")
+        val first = complete.copy(ref = TrackRef("a", "first"), durationMs = 0)
+        val second = complete.copy(ref = TrackRef("a", "second"), durationMs = 0)
+        val details = mutableListOf<TrackRef>()
+        val a = object : Provider("a", first) {
+            override suspend fun search(query: String, page: PageRequest) = SourcePage(listOf(first, second))
+            override suspend fun getTrack(ref: TrackRef): Track {
+                details += ref
+                if (ref == second.ref) kotlinx.coroutines.delay(Long.MAX_VALUE)
+                return complete.copy(ref = ref)
+            }
+        }
+        val settings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf("a"))
+        val resolver = PlaybackResolver(ProviderRegistry(listOf(origin, a)), { settings }, attemptTimeoutMs = 1_000)
+        assertEquals(first.ref, resolver.resolve(original, "standard").resolvedTrackRef)
+        assertEquals(listOf(first.ref), details)
+        assertEquals(1, a.calls)
+    }
+
+    @Test fun failedOriginMetadataKeepsItsCauseWhenNoFallbackCanMatch() = runTest {
+        for (code in listOf(SourceErrorCode.VERIFICATION_REQUIRED, SourceErrorCode.AUTH_REQUIRED,
+            SourceErrorCode.AUTH_EXPIRED, SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)) {
+            val incompleteOrigin = original.copy(durationMs = 0)
+            val origin = object : Provider("original", incompleteOrigin, SourceErrorCode.UNAVAILABLE) {
+                override suspend fun getTrack(ref: TrackRef): Track? = throw SourceException(code)
+            }
+            var searchCalls = 0
+            val a = object : Provider("a", track("a")) {
+                override suspend fun search(query: String, page: PageRequest): SourcePage<Track> {
+                    searchCalls++
+                    return super.search(query, page)
+                }
+            }
+            val resolver = resolver(listOf(origin, a))
+            repeat(2) {
+                try {
+                    resolver.resolve(incompleteOrigin, "standard")
+                    fail("A blocked origin detail must not become a missing recording: $code")
+                } catch (error: PlaybackResolutionException) {
+                    assertEquals(code, error.attempts.last().error)
+                }
+            }
+            assertEquals(2, searchCalls)
+            assertEquals(0, a.calls)
+        }
+    }
+
+    @Test fun metadataHydrationPropagatesCancellationAndRuntimeFailures() = runTest {
+        for (failure in listOf(
+            CancellationException("Cancelled metadata lookup"),
+            SourceException(SourceErrorCode.CANCELLED),
+            SourceRuntimeUnavailableException(),
+        )) {
+            for (originDetails in listOf(false, true)) {
+                val input = if (originDetails) original.copy(durationMs = 0) else original
+                val origin = object : Provider("original", input, SourceErrorCode.UNAVAILABLE) {
+                    override suspend fun getTrack(ref: TrackRef): Track? = throw failure
+                }
+                val a = object : Provider("a", track("a", duration = 0)) {
+                    override suspend fun getTrack(ref: TrackRef): Track? = throw failure
+                }
+                val b = Provider("b", track("b"))
+                try {
+                    resolver(listOf(origin, a, b)).resolve(input, "standard")
+                    fail("Metadata cancellation or an unavailable runtime must propagate")
+                } catch (error: Exception) {
+                    if (failure is SourceRuntimeUnavailableException) {
+                        assertTrue(error is PlaybackResolutionException)
+                        assertSame(failure, error.cause)
+                    } else assertSame(failure, error)
+                }
+                assertEquals(0, a.calls)
+                assertEquals(0, b.calls)
+            }
+        }
+    }
+
     @Test fun disabledFallbackNeverCallsOtherSources() = runTest {
         val origin = Provider("original", original, SourceErrorCode.AUTH_EXPIRED)
         val a = Provider("a", track("a"))
@@ -1770,13 +2006,20 @@ class SourceResolutionTest {
         assertEquals("a", next.actualAudioProviderId)
         assertNotEquals(audioResourceIdentity(first), audioResourceIdentity(next))
     }
-    @Test fun matchingRejectsVersionsCoversAndAmbiguity() {
+    @Test fun matchingRejectsVersionsCoversAndMissingRecordingAgreement() {
         val matcher = TrackMatcher()
         assertTrue(matcher.rank(original, listOf(track("a", "Song (Live)"), track("b").copy(version = "cover"))).isEmpty())
-        assertNull(matcher.automatic(matcher.rank(original, listOf(track("a"), track("b")))))
         assertNull(matcher.automatic(matcher.rank(original, listOf(track("a", duration = 230_000)))))
         assertNotNull(matcher.automatic(matcher.rank(original, listOf(track("a")))))
         assertTrue(matcher.rank(original, listOf(track("a").copy(album = SourceAlbum("Live")))).isEmpty())
+    }
+    @Test fun matchingAcceptsDuplicateRecordingsButKeepsDistinctCloseCandidatesAmbiguous() {
+        val matcher = TrackMatcher()
+        assertNotNull(matcher.automatic(matcher.rank(original, listOf(track("a"), track("b")))))
+        val ranked = matcher.rank(original, listOf(track("a"), track("b", duration = original.durationMs + 2_500)))
+        assertEquals(2, ranked.size)
+        assertTrue(ranked.all { it.confidence >= TrackMatcher.ACCEPT_THRESHOLD })
+        assertNull(matcher.automatic(ranked))
     }
     @Test fun manualMatchesAndPerTrackDisableArePersistablePolicyInputs() = runTest {
         val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)

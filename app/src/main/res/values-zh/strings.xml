@@ -128,6 +128,11 @@
     <string name="error_no_internet">无网络连接</string>
     <string name="error_timeout">请求超时</string>
     <string name="error_unknown">未知错误</string>
+    <string name="playback_source_verification_required">音源请求需要验证，请在音源管理中检查</string>
+    <string name="playback_source_network_failed">部分音源网络异常或请求超时，暂未取得可播放资源</string>
+    <string name="playback_source_authentication_required">部分音源需要登录或登录已失效</string>
+    <string name="playback_source_failed">音源返回异常，请检查音源状态或切换音源</string>
+    <string name="playback_source_no_resource">暂未找到这首歌的可播放音源</string>
     <string name="search_details_title">搜索详情</string>
     <string name="search_bar_search">搜索</string>
     <string name="navigation_back">返回</string>

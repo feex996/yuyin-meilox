@@ -52,7 +52,7 @@ class PlaybackQualityRecoveryTest {
     }
 
     @Test
-    fun anUnavailableFallbackDoesNotHideAnEarlierNetworkOutage() {
+    fun mixedUnavailableAndNetworkFailuresDoNotReplayTheEntireSourceChain() {
         for (code in listOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)) {
             val attempts = listOf(
                 ResolutionAttempt(ProviderInstanceId("netease"), null, code),
@@ -61,7 +61,42 @@ class PlaybackQualityRecoveryTest {
             val resolution = PlaybackResolutionException(attempts, SourceException(SourceErrorCode.UNAVAILABLE))
             val wrapped = SourceNotFoundException("No playable source is available", resolution)
 
-            assertTrue(isTemporaryPlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, wrapped))
+            assertFalse(isTemporaryPlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, wrapped))
+            assertEquals(PlaybackSourceFailure.NETWORK, playbackSourceFailure(wrapped))
+        }
+    }
+
+    @Test
+    fun allTransportFailuresRemainTemporaryButVerificationDoesNotRetry() {
+        val attempts = listOf(
+            ResolutionAttempt(ProviderInstanceId("netease"), null, SourceErrorCode.TIMEOUT),
+            ResolutionAttempt(ProviderInstanceId("qqmusic"), null, SourceErrorCode.NETWORK),
+        )
+        val outage = SourceNotFoundException("No playable source is available", PlaybackResolutionException(attempts))
+        assertTrue(isTemporaryPlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, outage))
+        val verification = SourceNotFoundException("No playable source is available", PlaybackResolutionException(
+            attempts + ResolutionAttempt(ProviderInstanceId("gd"), null, SourceErrorCode.VERIFICATION_REQUIRED)))
+        assertFalse(isTemporaryPlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, verification))
+    }
+
+    @Test
+    fun cancelledSourceRequestsNeverBecomeTemporaryNetworkFailures() {
+        val cancelled = SourceException(SourceErrorCode.CANCELLED)
+        val network = ResolutionAttempt(ProviderInstanceId("a"), null, SourceErrorCode.NETWORK)
+        val cancelledAttempt = ResolutionAttempt(ProviderInstanceId("b"), null, SourceErrorCode.CANCELLED)
+        val causes = listOf(
+            cancelled,
+            IllegalStateException(cancelled),
+            SourceNotFoundException("Cancelled", PlaybackResolutionException(listOf(network), cancelled)),
+            SourceNotFoundException("Cancelled", PlaybackResolutionException(listOf(cancelledAttempt, network))),
+        )
+        for (cause in causes) {
+            assertEquals(PlaybackSourceFailure.CANCELLED, playbackSourceFailure(cause))
+            for (errorCode in listOf(PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)) {
+                assertFalse(isTemporaryPlaybackFailure(errorCode, cause))
+            }
         }
     }
 

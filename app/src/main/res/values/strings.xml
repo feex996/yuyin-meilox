@@ -128,6 +128,11 @@
     <string name="error_no_internet">No network connection</string>
     <string name="error_timeout">Timeout</string>
     <string name="error_unknown">Unknown error</string>
+    <string name="playback_source_verification_required">An audio source requires verification; check Audio Sources</string>
+    <string name="playback_source_network_failed">Some audio sources failed or timed out; no playable resource is available yet</string>
+    <string name="playback_source_authentication_required">Some audio sources require sign-in or have an expired session</string>
+    <string name="playback_source_failed">An audio source returned an error; check its status or select another source</string>
+    <string name="playback_source_no_resource">No playable audio source was found for this song</string>
     <string name="search_details_title">Search Details</string>
     <string name="search_bar_search">Search</string>
     <string name="navigation_back">Back</string>

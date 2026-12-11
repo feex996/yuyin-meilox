@@ -170,15 +170,18 @@ class PlaybackResolver(
                 withTimeout(timeoutFor(provider)) {
                     val manualKey = TrackRefCodec.encode(track.ref) + "|" + provider.id
                     val needsMetadata = track.title.isBlank() || track.durationMs <= 0 || track.artists.isEmpty()
+                    var originMetadataFailure: SourceException? = null
                     val matchOrigin = if (needsMetadata && (alternate || provider !== original && manualKey !in settings.manualMatches)) {
-                        (original as? CatalogCapability)?.getTrack(track.ref)?.takeIf { it.ref == track.ref } ?: track
+                        (original as? CatalogCapability)?.let { catalog ->
+                            bestEffortTrackMetadata(catalog, track.ref) { originMetadataFailure = it }
+                        } ?: track
                     } else track
                     candidate = when {
                         alternate -> matchAlternate(matchOrigin, provider as CatalogCapability, provider.id)
                         provider === original -> track
-                        else -> match(matchOrigin, provider, settings, version)
+                        else -> match(matchOrigin, provider, settings, version, originMetadataFailure)
                     }
-                    val target = candidate ?: throw SourceException(SourceErrorCode.NOT_FOUND)
+                    val target = candidate ?: throw (originMetadataFailure ?: SourceException(SourceErrorCode.NOT_FOUND))
                     if (target.ref.providerId != provider.id) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
                     val resource = if (!alternate && provider === original && originalResolver != null) originalResolver()
                     else (provider as? PlaybackCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)).resolve(target.ref, quality)
@@ -206,7 +209,7 @@ class PlaybackResolver(
                 val failure = error as? SourceException ?: SourceException(SourceErrorCode.NETWORK)
                 attempts += ResolutionAttempt(provider.instanceId, candidate?.ref, failure.code)
                 logResolutionFailure(provider, candidate?.ref ?: track.ref, quality, failure)
-                if (failure is SourceRuntimeUnavailableException) AttemptOutcome.Abort(failure)
+                if (failure is SourceRuntimeUnavailableException || failure.code == SourceErrorCode.CANCELLED) AttemptOutcome.Abort(failure)
                 else AttemptOutcome.Failure(failure, originalUnavailable = !alternate && provider === original &&
                     (failure.code == SourceErrorCode.UNAVAILABLE || failure.code == SourceErrorCode.NOT_FOUND))
             }
@@ -299,7 +302,13 @@ class PlaybackResolver(
         )
     }
 
-    private suspend fun match(origin: Track, provider: MusicProvider, settings: SourceSettings, version: Long): Track? {
+    private suspend fun match(
+        origin: Track,
+        provider: MusicProvider,
+        settings: SourceSettings,
+        version: Long,
+        originMetadataFailure: SourceException? = null,
+    ): Track? {
         val catalog = provider as? CatalogCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
         val manualKey = TrackRefCodec.encode(origin.ref) + "|" + provider.id
         settings.manualMatches[manualKey]?.let { encoded ->
@@ -312,8 +321,32 @@ class PlaybackResolver(
         val now = System.currentTimeMillis()
         mappings[key]?.takeIf { it.expires > now }?.let { return it.track }
         val candidates = catalog.search(origin.title + " " + origin.artists.joinToString(" ") { it.name }, PageRequest(limit = 20)).items
-        val ranked = matcher.rank(origin, candidates.filter { it.ref.providerId == provider.id })
-        val match = matcher.automatic(ranked)?.track
+            .filter { it.ref.providerId == provider.id }.distinctBy { it.ref }.toMutableList()
+        var ranked = matcher.rank(origin, candidates)
+        var match = matcher.automatic(ranked)?.track
+        if (match == null) {
+            val metadataFailures = mutableListOf<SourceException>().apply { originMetadataFailure?.let(::add) }
+            val incomplete = candidates.withIndex().filter { matcher.needsMatchMetadata(origin, it.value) }.take(3)
+            for ((index, summary) in incomplete) {
+                // Bounded optional reads must stop once resolution state moved on.
+                ensureCurrent(version)
+                bestEffortTrackMetadata(catalog, summary.ref, metadataFailures::add)?.let { candidates[index] = it }
+                ranked = matcher.rank(origin, candidates)
+                match = matcher.automatic(ranked)?.track
+                // Just as with complete search rows above, a strict match needs no more optional reads.
+                if (match != null) break
+            }
+            if (match == null) {
+                // Optional evidence may fail without discarding other candidates, but a blocked
+                // lookup is not evidence that the recording is missing (and must not cache a miss).
+                metadataFailures.minByOrNull { failure -> when (failure.code) {
+                    SourceErrorCode.VERIFICATION_REQUIRED -> 0
+                    SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT -> 1
+                    SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED -> 2
+                    else -> 3
+                } }?.let { throw it }
+            }
+        }
         synchronized(publicationLock) {
             ensureCurrent(version)
             if (match == null && ranked.isNotEmpty()) mutablePending.value = PendingSourceMatch(origin.ref, provider.instanceId, ranked.take(5), origin.title)
@@ -321,6 +354,26 @@ class PlaybackResolver(
             if (mappings.size > 256) mappings.entries.sortedBy { it.value.expires }.take(mappings.size - 256).forEach { mappings.remove(it.key, it.value) }
         }
         return match
+    }
+
+    /** Metadata reads are optional evidence, never a reason to discard a different complete candidate. */
+    private suspend fun bestEffortTrackMetadata(
+        catalog: CatalogCapability,
+        ref: TrackRef,
+        onFailure: (SourceException) -> Unit = {},
+    ): Track? = try {
+        val detail = catalog.getTrack(ref)
+        currentCoroutineContext().ensureActive()
+        detail?.takeIf { it.ref == ref }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: SourceRuntimeUnavailableException) {
+        throw error
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        if (error is SourceException && error.code == SourceErrorCode.CANCELLED) throw error
+        onFailure(error as? SourceException ?: SourceException(SourceErrorCode.NETWORK))
+        null
     }
 
     private fun ensureCurrent(version: Long) {
