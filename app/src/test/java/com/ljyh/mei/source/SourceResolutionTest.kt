@@ -1837,17 +1837,20 @@ class SourceResolutionTest {
                     override suspend fun getTrack(ref: TrackRef): Track? = throw failure
                 }
                 val b = Provider("b", track("b"))
+                val scenario = "failure=${failure.javaClass.simpleName} originDetails=$originDetails"
                 try {
                     resolver(listOf(origin, a, b)).resolve(input, "standard")
-                    fail("Metadata cancellation or an unavailable runtime must propagate")
+                    fail("$scenario: metadata cancellation or an unavailable runtime must propagate")
                 } catch (error: Exception) {
                     if (failure is SourceRuntimeUnavailableException) {
-                        assertTrue(error is PlaybackResolutionException)
-                        assertSame(failure, error.cause)
-                    } else assertSame(failure, error)
+                        assertTrue("$scenario: surfaced as ${error.javaClass.simpleName}: $error",
+                            error is PlaybackResolutionException)
+                        assertSame("$scenario: cause is ${error.cause?.javaClass?.simpleName}: $error.cause",
+                            failure, error.cause)
+                    } else assertSame("$scenario: surfaced as ${error.javaClass.simpleName}: $error", failure, error)
                 }
-                assertEquals(0, a.calls)
-                assertEquals(0, b.calls)
+                assertEquals("$scenario: provider a audio calls", 0, a.calls)
+                assertEquals("$scenario: provider b audio calls", 0, b.calls)
             }
         }
     }
