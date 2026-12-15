@@ -2,6 +2,8 @@ package com.ljyh.mei.ui.screen.main.recommend
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.ljyh.mei.data.repository.RecommendationPreferences
+import com.ljyh.mei.data.repository.RecommendationTastePolicy
 import com.ljyh.mei.source.api.AccountRevisionCapability
 import com.ljyh.mei.source.api.ContentType
 import com.ljyh.mei.source.api.FeedKind
@@ -68,6 +70,7 @@ class RecommendFeedViewModel @Inject constructor(
     private val registry: ProviderRegistry,
     private val homeCache: SourceHomeFeedCache,
     private val onlineRepository: SharedOnlineRepository,
+    private val recommendationPreferences: RecommendationPreferences,
 ) : ViewModel() {
     private sealed interface Stage {
         data object Daily : Stage
@@ -96,6 +99,21 @@ class RecommendFeedViewModel @Inject constructor(
 
     /** 「换一批」：换一组随机关键词重新生成。 */
     fun shuffleNew() = regenerate(forcePlay = true)
+
+    /** Persist negative feedback and remove the track from every later recommendation batch. */
+    fun hideTrack(track: Track) {
+        recommendationPreferences.hide(track)
+        var regenerateFeed = false
+        mutableState.update { current ->
+            val remaining = current.tracks.filterNot { it.ref == track.ref }
+            regenerateFeed = current.tracks.isNotEmpty() && remaining.isEmpty()
+            current.copy(tracks = remaining, failed = false)
+        }
+        when {
+            regenerateFeed -> regenerate(forcePlay = true)
+            state.value.tracks.size < 4 -> loadMore()
+        }
+    }
 
     private fun regenerate(forcePlay: Boolean) {
         val id = state.value.providerId
@@ -148,7 +166,8 @@ class RecommendFeedViewModel @Inject constructor(
                 var transport = 0
                 results.forEach { result ->
                     result.onSuccess { (tracks, next) ->
-                        tracks.filterTo(added) { seen.add(it.ref) }
+                        RecommendationTastePolicy.visibleTracks(tracks, recommendationPreferences.hiddenTrackRefs.value)
+                            .filterTo(added) { seen.add(it.ref) }
                         // 已搜过的关键词下一页放到队尾，先用新关键词，保证每批都有变化。
                         if (next != null) searches.addLast(next)
                     }.onFailure { error ->
