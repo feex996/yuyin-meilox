@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recommend_dislike">不感興趣</string>
+    <string name="recommend_disliked">將不再推薦《%1$s》</string>
+    <string name="recommend_preferences">推薦偏好</string>
+    <string name="recommend_hidden_tracks">不感興趣記錄</string>
+    <string name="recommend_hidden_tracks_count">已記錄 %1$d 首歌曲，清除後可重新出現在推薦中</string>
+    <string name="recommend_hidden_tracks_empty">沒有標記為不感興趣的歌曲</string>
+    <string name="recommend_reset_hidden_tracks">清除不感興趣記錄？</string>
+    <string name="recommend_reset_hidden_tracks_message">之前標記的歌曲可以重新出現在推薦中，不會影響喜歡、歌單或播放記錄。</string>
+    <string name="recommend_reset_action">清除</string>
+    <string name="recommend_hidden_tracks_reset">已清除，後續推薦將恢復這些歌曲</string>
+</resources>

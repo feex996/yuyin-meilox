@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="recommend_dislike">興味なし</string>
+  <string name="recommend_disliked">「%1$s」を今後のおすすめに表示しません</string>
+  <string name="recommend_preferences">おすすめ設定</string>
+  <string name="recommend_hidden_tracks">「興味なし」の履歴</string>
+  <string name="recommend_hidden_tracks_count">%1$d 曲を非表示にしています。クリアすると今後のおすすめに再び表示されます</string>
+  <string name="recommend_hidden_tracks_empty">「興味なし」に指定した曲はありません</string>
+  <string name="recommend_reset_hidden_tracks">「興味なし」の履歴をクリアしますか？</string>
+  <string name="recommend_reset_hidden_tracks_message">非表示にした曲がおすすめに再び表示されるようになります。お気に入り、プレイリスト、再生履歴には影響しません。</string>
+  <string name="recommend_reset_action">クリア</string>
+  <string name="recommend_hidden_tracks_reset">クリアしました。今後のおすすめにこれらの曲が表示されます</string>
+</resources>

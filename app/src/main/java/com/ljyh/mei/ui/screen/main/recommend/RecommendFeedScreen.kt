@@ -394,6 +394,7 @@ private fun RecommendPager(
     val tracks = state.tracks
     val metadata = remember(tracks) { tracks.map { it.toMediaMetadata() } }
     val currentMetadata = rememberUpdatedState(metadata)
+    var pendingHiddenTrackId by remember { mutableStateOf<String?>(null) }
     val pagerState = rememberPagerState(pageCount = { currentMetadata.value.size })
     val queueId = "recommend-feed:${state.providerId}"
 
@@ -453,6 +454,21 @@ private fun RecommendPager(
             }
             playAt(page)
         }
+    }
+
+    // Only explicit negative feedback may advance playback; normal loads never take over another queue.
+    LaunchedEffect(metadata, pendingHiddenTrackId, isCurrent) {
+        val hiddenId = pendingHiddenTrackId ?: return@LaunchedEffect
+        if (!isCurrent || player.queueTitle.value != queueTitle || player.player.currentMediaItem?.mediaId != hiddenId) {
+            pendingHiddenTrackId = null
+            return@LaunchedEffect
+        }
+        if (metadata.any { it.mediaId == hiddenId } || metadata.isEmpty()) return@LaunchedEffect
+        val page = pagerState.settledPage.coerceIn(metadata.indices)
+        val resumePlayback = player.player.playWhenReady
+        playAt(page)
+        player.player.playWhenReady = resumePlayback
+        pendingHiddenTrackId = null
     }
 
     // 一首播完自动进入下一首时，页面跟着翻到下一页。
@@ -527,6 +543,17 @@ private fun RecommendPager(
                         player.addToQueue(item.toMediaItem())
                         Toast.makeText(context, addedMessage, Toast.LENGTH_SHORT).show()
                     },
+                    onDislike = {
+                        tracks.getOrNull(page)?.let { track ->
+                            pendingHiddenTrackId = item.mediaId
+                            viewModel.hideTrack(track)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.recommend_disliked, track.title),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
                     onMore = { bounds -> tracks.getOrNull(page)?.let { selection = it to bounds } },
                     progressPlayer = if (active && ownsPlayback) player else null,
                     accent = accent,
@@ -550,6 +577,7 @@ private fun RecommendPage(
     onPlayPause: () -> Unit,
     onLike: () -> Unit,
     onAddToQueue: () -> Unit,
+    onDislike: () -> Unit,
     onMore: (Rect) -> Unit,
     progressPlayer: PlayerConnection?,
     accent: Color?,
@@ -650,10 +678,10 @@ private fun RecommendPage(
             RoundButton(
                 size = 48.dp,
                 background = Color.White.copy(alpha = 0.12f),
-                description = stringResource(R.string.recommend_open_player),
-                onClick = onCover,
+                description = stringResource(R.string.recommend_dislike),
+                onClick = onDislike,
             ) {
-                SfIcon("music.note.list", contentDescription = null, size = 20.dp, tint = Color.White.copy(alpha = 0.9f))
+                SfIcon("hand.thumbsdown", contentDescription = null, size = 20.dp, tint = Color.White.copy(alpha = 0.9f))
             }
             RoundButton(
                 size = 48.dp,
