@@ -42,6 +42,7 @@ Language: **中文** | [English](./README_en-US.md) | [日本語](./README_ja-JP
 - 默认安装且可移除的网易云音源、独立 QQ 音乐插件，以及按用户顺序自动切换播放音源。
 - [插件市场](https://github.com/NEORUAA/MeiloX-Source-Registry)、启动版本检查和自动更新，支持开发者提交 PR 上架；
 - **音效系统**：10 段均衡器、环绕声宽化、重低音增强、八种一键预设（流行/摇滚/电子/人声/古典/现场/重低音/全景声），以及系统空间音频检测（Android 13+）；
+- **推荐反馈**：推荐流支持“不感兴趣”，按音源与歌曲身份持久化过滤，并在通用设置中一键恢复；
 - **发现页堆叠卡片**：分区精简 + 堆叠滑动牌组，点卡片即播；
 - **多源自愈回退**：GD 聚合源故障时自动降级网易云公开接口，跨平台匹配补灰色歌曲，播放回退并行竞速，起播不卡顿。
 
@@ -75,7 +76,7 @@ MeiloX 的界面、歌词和底层能力受以下项目启发或直接使用其�
 - [Glasmio](https://github.com/NEORUAA/Glasmio)：高质量的 iOS 动画与界面库；
 - [amll-ttml-db](https://github.com/Steve-xmh/amll-ttml-db)：高质量逐字歌词数据；
 - [accompanist-lyrics-ui](https://github.com/6xingyv/accompanist-lyrics-ui)：歌词模型与渲染组件；
-- [Lyricon](https://github.com/tomakino/lyricon)：词幕 Provider SDK；
+- [Lyricon](https://tomakino.github.io/lyricon)：词幕 Provider SDK；
 - [SuperLyricApi](https://github.com/HChenX/SuperLyricApi)：歌词共享 SDK；
 - [ColorOS Live Lyrics Bridge](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Bridge)：ColorOS 锁屏歌词接口。
 
