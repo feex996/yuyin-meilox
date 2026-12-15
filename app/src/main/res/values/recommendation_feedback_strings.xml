@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recommend_dislike">Not interested</string>
+    <string name="recommend_disliked">%1$s will no longer appear in recommendations</string>
+    <string name="recommend_preferences">Recommendations</string>
+    <string name="recommend_hidden_tracks">Not interested</string>
+    <string name="recommend_hidden_tracks_count">%1$d songs hidden. Clear this list to allow them in future recommendations.</string>
+    <string name="recommend_hidden_tracks_empty">No songs hidden from recommendations</string>
+    <string name="recommend_reset_hidden_tracks">Clear “Not interested” history?</string>
+    <string name="recommend_reset_hidden_tracks_message">Previously hidden songs can appear in recommendations again. Your likes, playlists, and listening history will not be affected.</string>
+    <string name="recommend_reset_action">Clear</string>
+    <string name="recommend_hidden_tracks_reset">Cleared. These songs can appear in future recommendations.</string>
+</resources>
