@@ -68,6 +68,10 @@ fun GeneralSettings() {
         if (sessionType == NeteaseSessionType.Mobile) R.string.netease_logout
         else R.string.netease_logout_web,
     )
+    val recommendationViewModel: RecommendationSettingsViewModel =
+        androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel()
+    val hiddenTrackCount by recommendationViewModel.hiddenTrackCount.collectAsState()
+    var showRecommendationReset by remember { mutableStateOf(false) }
 
     MeiloXPinnedListPage(
         title = stringResource(R.string.general_settings),
@@ -111,6 +115,21 @@ fun GeneralSettings() {
             }
         }
         item {
+            SettingsGroup(stringResource(R.string.recommend_preferences)) {
+                GlasmioListRow(
+                    title = stringResource(R.string.recommend_hidden_tracks),
+                    subtitle = if (hiddenTrackCount > 0) {
+                        stringResource(R.string.recommend_hidden_tracks_count, hiddenTrackCount)
+                    } else {
+                        stringResource(R.string.recommend_hidden_tracks_empty)
+                    },
+                    systemName = "hand.thumbsdown",
+                    enabled = hiddenTrackCount > 0,
+                    onClick = { showRecommendationReset = true },
+                )
+            }
+        }
+        item {
             SettingsGroup(stringResource(R.string.general_clipboard)) {
                 GeneralToggle(R.string.general_recognize_clipboard, R.string.general_recognize_clipboard_description, "document.on.clipboard", recognizeClipboard, setRecognizeClipboard)
             }
@@ -147,6 +166,32 @@ fun GeneralSettings() {
             showLogoutConfirmation = false
             scope.launch { logoutNetease(context, profile.providerId) }
         },
+    )
+    GlasmioAlertDialog(
+        visible = showRecommendationReset,
+        onDismissRequest = { showRecommendationReset = false },
+        title = stringResource(R.string.recommend_reset_hidden_tracks),
+        message = stringResource(R.string.recommend_reset_hidden_tracks_message),
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                label = stringResource(R.string.cancel),
+                role = GlasmioAlertButtonRole.Cancel,
+                onClick = { showRecommendationReset = false },
+            ),
+            GlasmioAlertButtonSpec(
+                label = stringResource(R.string.recommend_reset_action),
+                role = GlasmioAlertButtonRole.Destructive,
+                onClick = {
+                    recommendationViewModel.reset()
+                    showRecommendationReset = false
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.recommend_hidden_tracks_reset,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            ),
+        ),
     )
 }
 
