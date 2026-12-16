@@ -82,11 +82,19 @@ fun mergeLyrics(sources: List<LyricSourceData>, isPureMusic: Boolean = false): L
     if (amSource != null) {
         val a = amSource.lyric
         Timber.tag("LyricUtils").d("TMLL")
-        return LyricData(
+        // A successful request may still contain empty/broken TTML. Never let it
+        // suppress usable NetEase lyrics or terminate the manager's merge stream.
+        val parsed = try {
+            TTMLParser().parse(a)
+        } catch (error: Exception) {
+            Timber.tag("LyricUtils").w(error, "AM lyrics could not be parsed; try the next source")
+            null
+        }
+        if (parsed != null && parsed.lines.isNotEmpty()) return LyricData(
             isVerbatim = true,
             isPureMusic = isPureMusic,
             source = LyricSource.AM,
-            lyricLine = TTMLParser().parse(a)
+            lyricLine = parsed,
         )
     }
     val neteaseSource = sources.filterIsInstance<LyricSourceData.NetEase>().firstOrNull()

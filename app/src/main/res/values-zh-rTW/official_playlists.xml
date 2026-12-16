@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="official_playlist_recommendations">官方歌單推薦</string>
+    <string name="official_playlist_source">網易雲音樂 · 推薦歌單</string>
+    <string name="official_playlist_description">由網易雲官方介面推薦，點擊封面查看歌單，下拉可重新整理。</string>
+    <string name="official_playlist_empty">暫時沒有推薦歌單，請重新整理或切換分類。</string>
+    <string name="official_playlist_open">開啟歌單</string>
+</resources>

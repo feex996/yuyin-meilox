@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="official_playlist_recommendations">Official Playlists</string>
+    <string name="official_playlist_source">NetEase Cloud Music · Recommended Playlists</string>
+    <string name="official_playlist_description">Recommendations from NetEase’s official service. Tap a cover to open the playlist; pull down to refresh.</string>
+    <string name="official_playlist_empty">No recommended playlists. Pull down to refresh or choose another category.</string>
+    <string name="official_playlist_open">Open playlist</string>
+</resources>

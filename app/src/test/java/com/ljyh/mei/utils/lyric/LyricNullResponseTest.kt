@@ -11,6 +11,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LyricNullResponseTest {
+    @Test
+    fun emptyOrMalformedAppleLyricsDoNotHideValidNetEaseLyrics() {
+        for (am in listOf("", "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body/></tt>", "not ttml")) {
+            val result = mergeLyrics(listOf(
+                LyricSourceData.AM(am),
+                source("""{"code":200,"lrc":{"lyric":"[00:01.00]hello"}}"""),
+            ))
+            assertEquals(LyricSource.NetEaseCloudMusic, result.source)
+            assertEquals(1, result.lyricLine.lines.size)
+            assertEquals(1000, result.lyricLine.lines.single().start)
+        }
+    }
+
     private fun source(json: String) =
         LyricSourceData.NetEase(Gson().fromJson(json, Lyric::class.java))
 

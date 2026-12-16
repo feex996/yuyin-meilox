@@ -153,10 +153,12 @@ fun LyricScreen(
     lyricOffset: Dp = 48.dp,
     centerMainLyric: Boolean = false,
     mainLyricAnchorFraction: Float? = null,
+    respectPlayerSheetVisibility: Boolean = true,
 ) {
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
-    val sheet = LocalPlayerSheet.current
+    // Embedded recommendation lyrics are visible without opening the full-player sheet.
+    val sheet = if (respectPlayerSheetVisibility) LocalPlayerSheet.current else null
     val expanded by remember(sheet) { derivedStateOf { sheet == null || sheet.state.isExpanded } }
     val contentVisible by remember(sheet) { derivedStateOf { sheet == null || sheet.state.isContentVisible } }
     val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
